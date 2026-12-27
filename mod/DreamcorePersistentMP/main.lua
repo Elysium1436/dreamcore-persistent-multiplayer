@@ -108,11 +108,56 @@ local function setPuppetTransform(puppet, x, y, z, yaw)
     local location = {X = x, Y = y, Z = z}
     local rotation = {Pitch = 0, Yaw = yaw, Roll = 0}
     local hit = {}
-    local ok = pcall(function()
+    local ok, moved = pcall(function()
         puppet:K2_SetActorLocationAndRotation(location, rotation, false, hit, false)
     end)
-    if not ok then
+    if not ok or moved == false then
         pcall(function() puppet:K2_SetActorLocation(location, false, hit, false) end)
+    end
+end
+
+local function findVisualProxyClass()
+    local proxyClass = nil
+    pcall(function()
+        proxyClass = FindObject("/Script/Engine.SkeletalMeshActor", "SkeletalMeshActor")
+    end)
+    if not proxyClass or not proxyClass:IsValid() then
+        pcall(function() proxyClass = FindObject(nil, "SkeletalMeshActor") end)
+    end
+    if proxyClass and proxyClass:IsValid() then
+        return proxyClass
+    end
+    return findPawnClass()
+end
+
+local function configureSkeletalProxy(proxy)
+    local sourcePawn = localPawn()
+    local sourceMesh = sourcePawn and (sourcePawn.CharacterMesh0 or sourcePawn.Mesh)
+    local asset = nil
+    if sourceMesh and sourceMesh:IsValid() then
+        pcall(function() asset = sourceMesh:GetSkeletalMeshAsset() end)
+    end
+    local ownerAddress = proxy:GetAddress()
+    local components = FindAllOf("SkeletalMeshComponent") or {}
+    for _, component in ipairs(components) do
+        if component and component:IsValid() then
+            local outer = component:GetOuter()
+            if outer and outer:IsValid() and outer:GetAddress() == ownerAddress then
+                if asset and asset:IsValid() then
+                    pcall(function() component:SetSkeletalMesh(asset, true) end)
+                    pcall(function() component:SetSkeletalMesh(asset) end)
+                end
+                pcall(function() component:RegisterComponent() end)
+                pcall(function() component:Activate(true) end)
+                pcall(function() component:SetComponentTickEnabled(true) end)
+                pcall(function() component:SetVisibility(true, true) end)
+                pcall(function() component:SetHiddenInGame(false) end)
+                pcall(function() component:SetOwnerNoSee(false) end)
+                pcall(function() component:SetOnlyOwnerSee(false) end)
+                pcall(function() component:MarkRenderStateDirty() end)
+                pcall(function() component:RecreateRenderState_Concurrent() end)
+            end
+        end
     end
 end
 
@@ -148,12 +193,14 @@ local function ensurePuppet(id, player)
     if existing and existing.actor and existing.actor:IsValid() then
         return existing
     end
-    local class = findPawnClass()
+    local class = findVisualProxyClass()
     local currentWorld = world()
     if not class or not currentWorld or not currentWorld:IsValid() then
         return nil
     end
-    local puppet = currentWorld:SpawnActor(class, {}, {})
+    local spawnLocation = {X = player.x or 0, Y = player.y or 0, Z = player.z or 0}
+    local spawnRotation = {Pitch = 0, Yaw = player.yaw or 0, Roll = 0}
+    local puppet = currentWorld:SpawnActor(class, spawnLocation, spawnRotation)
     if not puppet or not puppet:IsValid() then
         return nil
     end
@@ -161,6 +208,9 @@ local function ensurePuppet(id, player)
     pcall(function() puppet:SetActorEnableCollision(false) end)
     pcall(function() puppet:SetActorTickEnabled(true) end)
     pcall(function() puppet:DispatchBeginPlay() end)
+    if visualTestMode then
+        pcall(function() puppet:SetActorScale3D({X = 3, Y = 3, Z = 3}) end)
+    end
     pcall(function()
         if puppet.Mesh and puppet.Mesh:IsValid() then
             puppet.Mesh:SetVisibility(true, true)
@@ -175,6 +225,7 @@ local function ensurePuppet(id, player)
         end
     end)
     forcePuppetComponentsVisible(puppet)
+    configureSkeletalProxy(puppet)
     local record = {actor = puppet, name = player.name, avatar = player.avatar}
     remotePlayers[id] = record
     status("Visible remote puppet: " .. player.name)
@@ -247,8 +298,8 @@ local function handlePlayer(parts)
             local location = camera:GetCameraLocation()
             local rotation = camera:GetCameraRotation()
             local radians = (rotation.Yaw or 0) * 0.01745329252
-            record.target.x = location.X + math.cos(radians) * 300
-            record.target.y = location.Y + math.sin(radians) * 300
+            record.target.x = location.X + math.cos(radians) * 100
+            record.target.y = location.Y + math.sin(radians) * 100
             local pawn = localPawn()
             local pawnLocation = pawn and pawn:K2_GetActorLocation()
             record.target.z = pawnLocation and pawnLocation.Z or (location.Z - 40)
