@@ -34,13 +34,17 @@ In another window:
 powershell -ExecutionPolicy Bypass -File .\Dreamcore-Multiplayer.ps1 -Mode Client -Name Alice -Instance alice
 ```
 
-Start a second client with another `-Name` and `-Instance`. For a remote server, replace `127.0.0.1` with its address and allow TCP port 8787. Internet deployment should add TLS/authentication and firewall rules before public use.
+Start a second client with another `-Name` and `-Instance`. Your `-Instance` identifies your local profile: reuse it to retain your player identity. The default is `default` if you omit it. For a remote server, pass its address with `-ServerAddress` and allow TCP port 8787. Internet deployment should add TLS/authentication and firewall rules before public use.
+
+Each launch creates a fresh session directory beneath the local profile. The resume token remains in the profile directory, so old commands and snapshots are not replayed on the next launch.
 
 ## In-game commands
 
+- `F5`: open or close global chat; type a message and press Enter to send.
+- `F4`: open or close the stage picker; press a number to travel independently.
 - `F6`: enter `dreampools`
-- `F7`: return to the hub mapping
-- `mp_stage <stage>`: request any stage ID
+- `F7`: open the game's main menu (not a verified walkable hub)
+- `mp_stage <stage>`: request a known stage ID
 - `mp_chat <message>`: global text chat
 - `mp_roster`: print the online roster
 
@@ -48,5 +52,5 @@ Players are visible only when their `stage_id` matches. Changing stages preserve
 
 ## Status
 
-The local two-client slice is verified: persistent IDs, reconnecting bridges, global cross-stage chat, stage-filtered snapshots, and local `M_Player_C` remote puppets. World-space nameplates/chat bubbles, more exact map catalog entries, and polished avatar swapping are the next development steps.
+This is an experimental prototype. Two local clients have exchanged messages in the in-game panel while one was in Dreampools and the other in Eternal Suburbia, and the stage picker moved a client between those maps without disconnecting. The player list and stage filtering updated during that test. A remote proxy also appeared at the other client's server-synchronized position, using a test teleport. Normal walking, orientation and animation still need end-to-end verification; the other picker destinations are experimental.
 

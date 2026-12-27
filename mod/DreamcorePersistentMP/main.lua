@@ -5,7 +5,7 @@ local bridgeDir = os.getenv("DREAMCORE_BRIDGE_DIR") or "C:\\Users\\Public\\Dream
 local outboxPath = bridgeDir .. "\\outbox.tsv"
 local inboxPath = bridgeDir .. "\\inbox.tsv"
 local desiredStage = os.getenv("DREAMCORE_STAGE") or "dreampools"
-local currentStage = desiredStage
+local currentStage = nil
 local instance = os.getenv("DREAMCORE_INSTANCE") or "default"
 local playerId = nil
 local inboxOffset = 0
@@ -13,14 +13,15 @@ local remotePlayers = {}
 local snapshotSeen = {}
 local snapshotExpected = 0
 local lastLocation = nil
-local lastStatus = 0
 local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
-
-local stageMaps = {
-    hub = "/Game/Valen/Maps/MainMenuMap",
-    dreampools = "/Game/Maps/Dreampools/Dreampools",
-    signal_core = "/Game/Maps/Dreampools/Dreampools",
-}
+local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
+local chat = nil
+local stagePicker = nil
+local worldCandidate, worldTicks = nil, 0
+local inboxPending = ""
+local testControlEnabled = os.getenv("DREAMCORE_TEST_CONTROL") == "1"
+local testControlOffset = 0
+local rosterExpected, rosterSeen, rosterEntries = 0, 0, {}
 
 local function safe(value)
     return tostring(value or ""):gsub("[\t\r\n]", " ")
@@ -38,6 +39,16 @@ local function appendLine(...)
     file:write(table.concat(values, "\t"), "\n")
     file:close()
     return true
+end
+
+do
+    local ok, factory = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/chat_ui.lua")
+    if ok then
+        local made, panel = pcall(factory, UEHelpers, function(text) appendLine("chat", text) end)
+        if made then chat = panel else print("[DreamcorePersistentMP] chat initialization failed: " .. tostring(panel) .. "\n") end
+    else
+        print("[DreamcorePersistentMP] chat module unavailable: " .. tostring(factory) .. "\n")
+    end
 end
 
 local function split(line)
@@ -70,28 +81,66 @@ local function localPawn()
     return nil
 end
 
-local function openStage(stage)
-    currentStage = stage
+local function clearPuppets()
     for id, record in pairs(remotePlayers) do
         if record.actor and record.actor:IsValid() then
             pcall(function() record.actor:K2_DestroyActor() end)
         end
         remotePlayers[id] = nil
     end
-    appendLine("stage", stage)
-    local map = stageMaps[stage]
-    if not map then
+end
+
+local function openStage(stage)
+    local entry = stageMap.for_id(stage)
+    if not entry then
         status("Stage " .. stage .. " has no local map mapping yet")
         return
     end
+    if chat then pcall(chat.reset) end
+    clearPuppets()
+    currentStage = nil
+    worldCandidate, worldTicks = nil, 0
+    if playerId then appendLine("stage", "loading:" .. playerId) end
     ExecuteInGameThread(function()
         local kismet = UEHelpers.GetKismetSystemLibrary()
         local currentWorld = world()
         if kismet and kismet:IsValid() and currentWorld and currentWorld:IsValid() then
-            kismet:ExecuteConsoleCommand(currentWorld, "open " .. map, nil)
+            kismet:ExecuteConsoleCommand(currentWorld, "open " .. entry.path, nil)
         end
     end)
     status("Entering stage " .. stage)
+end
+
+local function observeStage()
+    local currentWorld = world()
+    if not currentWorld or not currentWorld:IsValid() then return end
+    local ok, fullName = pcall(function() return currentWorld:GetFullName() end)
+    local entry = ok and stageMap.for_world(fullName) or nil
+    if not entry then return end
+    if worldCandidate ~= fullName then
+        worldCandidate, worldTicks = fullName, 1
+        return
+    end
+    worldTicks = worldTicks + 1
+    local pawn = localPawn()
+    if worldTicks < 5 or not pawn or not pawn:IsValid() then return end
+    if currentStage ~= entry.id then
+        clearPuppets()
+        currentStage = entry.id
+        lastLocation = nil
+        appendLine("stage", currentStage)
+        status("Stage: " .. entry.label)
+    end
+end
+
+do
+    local ok, factory = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_ui.lua")
+    if ok then
+        local made, panel = pcall(factory, UEHelpers, stageMap, openStage)
+        if made then stagePicker = panel else print("[DreamcorePersistentMP] stage picker initialization failed: " .. tostring(panel) .. "\n") end
+    else
+        print("[DreamcorePersistentMP] stage picker unavailable: " .. tostring(factory) .. "\n")
+    end
 end
 
 local function findPawnClass()
@@ -226,7 +275,7 @@ local function ensurePuppet(id, player)
     configureSkeletalProxy(puppet)
     local record = {actor = puppet, name = player.name, avatar = player.avatar}
     remotePlayers[id] = record
-    status("Visible remote puppet: " .. player.name)
+    status("Remote player joined this stage: " .. player.name)
     return record
 end
 
@@ -313,7 +362,6 @@ local function handleInbox(parts)
     local kind = parts[1]
     if kind == "welcome" then
         playerId = parts[2]
-        currentStage = desiredStage
         status("Connected as " .. (parts[4] or "Explorer") .. " [" .. tostring(playerId) .. "]")
     elseif kind == "connection" then
         status(parts[2] == "connected" and "Persistent server connected" or "Server connection lost; reconnecting")
@@ -322,11 +370,21 @@ local function handleInbox(parts)
     elseif kind == "player" then
         handlePlayer(parts)
     elseif kind == "chat" then
+        local stage = stageMap.for_id(parts[4])
+        if chat then pcall(chat.add, parts[3] or "Explorer", stage and stage.label or (parts[4] or ""), parts[5] or "") end
         status("[" .. (parts[3] or "Explorer") .. "] " .. (parts[5] or ""))
     elseif kind == "roster" then
-        status("Online players: " .. tostring(parts[2] or "0"))
+        rosterExpected, rosterSeen, rosterEntries = tonumber(parts[2]) or 0, 0, {}
+        if rosterExpected == 0 and chat then pcall(chat.setRoster, rosterEntries) end
+    elseif kind == "roster_player" then
+        rosterSeen = rosterSeen + 1
+        if parts[6] == "1" then
+            local stage = stageMap.for_id(parts[5])
+            table.insert(rosterEntries, (parts[3] or "Explorer") .. "  /  " .. (stage and stage.label or (parts[5] or "unknown")))
+        end
+        if rosterSeen >= rosterExpected and chat then pcall(chat.setRoster, rosterEntries) end
     elseif kind == "stage_changed" then
-        currentStage = parts[2] or currentStage
+        -- Presence is derived from the actual world, not server acknowledgements.
     elseif kind == "error" then
         status("Server error: " .. (parts[2] or "unknown"))
     end
@@ -338,17 +396,20 @@ local function pollInbox()
         return
     end
     file:seek("set", inboxOffset)
-    local chunk = file:read("*a") or ""
+    local chunk = inboxPending .. (file:read("*a") or "")
     inboxOffset = file:seek()
     file:close()
-    for line in chunk:gmatch("[^\r\n]+") do
+    local complete, pending = chunk:match("^(.*\n)([^\n]*)$")
+    if not complete then inboxPending = chunk; return end
+    inboxPending = pending
+    for line in complete:gmatch("[^\r\n]+") do
         handleInbox(split(line))
     end
 end
 
 local function tickPuppets()
+    if not currentStage then return end
     local now = os.clock()
-    local names = {}
     for _, record in pairs(remotePlayers) do
         local actor = record.actor
         local target = record.target
@@ -360,17 +421,12 @@ local function tickPuppets()
             setPuppetTransform(actor, x, y, z, target.yaw)
             record.lastUpdate = now
         end
-        if record.name then table.insert(names, record.name) end
-    end
-    if #names > 0 and now - lastStatus > 1.0 then
-        lastStatus = now
-        status("Remote players in " .. currentStage .. ": " .. table.concat(names, ", "))
     end
 end
 
 local function sendLocalState()
     local pawn = localPawn()
-    if not pawn then
+    if not pawn or not currentStage then
         return
     end
     local location = pawn:K2_GetActorLocation()
@@ -410,20 +466,98 @@ RegisterConsoleCommandHandler("mp_visual_test", function()
     return true
 end)
 
+RegisterKeyBind(Key.F5, {}, function()
+    ExecuteInGameThread(function()
+        if chat and currentStage then
+            if stagePicker then pcall(stagePicker.close) end
+            local ok, err = pcall(chat.toggle)
+            if not ok then status("Could not open chat: " .. tostring(err)) end
+        end
+    end)
+end)
+RegisterKeyBind(Key.F4, {}, function()
+    ExecuteInGameThread(function()
+        if stagePicker and currentStage then
+            if chat then pcall(chat.close) end
+            local ok, err = pcall(stagePicker.toggle, currentStage)
+            if not ok then status("Could not open stage picker: " .. tostring(err)) end
+        end
+    end)
+end)
+for number, key in ipairs({Key.ONE, Key.TWO, Key.THREE, Key.FOUR, Key.FIVE}) do
+    RegisterKeyBind(key, {}, function()
+        ExecuteInGameThread(function() if stagePicker then pcall(stagePicker.choose, number) end end)
+    end)
+end
+RegisterKeyBind(Key.RETURN, {}, function()
+    ExecuteInGameThread(function() if chat then pcall(chat.submit) end end)
+end)
+
 RegisterKeyBind(Key.F6, {}, function() openStage("dreampools") end)
 RegisterKeyBind(Key.F7, {}, function() openStage("hub") end)
 RegisterKeyBind(Key.F8, {}, function() appendLine("roster") end)
 
+-- Explicitly opt-in automation used for repeatable in-game integration tests.
+local function pollTestControl()
+    if not testControlEnabled or not currentStage then return end
+    local file = io.open(bridgeDir .. "\\test-control.tsv", "r")
+    if not file then return end
+    file:seek("set", testControlOffset)
+    while true do
+        local before = file:seek()
+        local line = file:read("*l")
+        if not line then break end
+        local args = split(line)
+        print("[DreamcorePersistentMP] test control: " .. tostring(args[1]) .. "\n")
+        if args[1] == "chat_open" and chat then ExecuteInGameThread(function() pcall(chat.toggle) end)
+        elseif args[1] == "chat_send" and chat then
+            local text = args[2] or ""
+            ExecuteInGameThread(function()
+                pcall(chat.setDraft, text)
+                pcall(chat.submit)
+            end)
+        elseif args[1] == "chat_close" and chat then ExecuteInGameThread(function() pcall(chat.close) end)
+        elseif args[1] == "stage_open" and stagePicker then
+            ExecuteInGameThread(function()
+                if chat then pcall(chat.close) end
+                pcall(stagePicker.toggle, currentStage)
+            end)
+        elseif args[1] == "stage_choose" and stagePicker then
+            local number = tonumber(args[2])
+            ExecuteInGameThread(function() pcall(stagePicker.choose, number) end)
+        elseif args[1] == "travel" and args[2] then openStage(args[2])
+        elseif args[1] == "teleport" then
+            local pawn = localPawn()
+            local x, y, z, yaw = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
+            if pawn and x and y and z and yaw then setPuppetTransform(pawn, x, y, z, yaw) end
+        end
+        print("[DreamcorePersistentMP] test control completed: " .. tostring(args[1]) .. "\n")
+        testControlOffset = file:seek() or before
+    end
+    file:close()
+end
+
 local loopHandle
 loopHandle = LoopInGameThreadWithDelay(100, function()
+    observeStage()
     pollInbox()
+    pollTestControl()
     tickPuppets()
     sendLocalState()
 end)
 
+if type(RegisterLoadMapPreHook) == "function" then
+    pcall(function()
+        RegisterLoadMapPreHook(function()
+            if currentStage and playerId then appendLine("stage", "loading:" .. playerId) end
+            currentStage, worldCandidate, worldTicks = nil, nil, 0
+        end)
+    end)
+end
+
 ExecuteInGameThreadWithDelay(2000, function()
-    if currentStage ~= "hub" then
-        openStage(currentStage)
+    if desiredStage ~= "hub" then
+        openStage(desiredStage)
     end
 end)
 

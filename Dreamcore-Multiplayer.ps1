@@ -7,7 +7,8 @@ param(
     [string]$AvatarId = 'dreamcore_default',
     [string]$Instance = 'default',
     [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Dreamcore',
-    [switch]$VisualTest
+    [switch]$VisualTest,
+    [switch]$TestControl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,8 +48,10 @@ $si.Environment['DREAMCORE_PLAYER_NAME'] = $Name
 $si.Environment['DREAMCORE_AVATAR_ID'] = $AvatarId
 $si.Environment['DREAMCORE_STAGE'] = 'dreampools'
 $si.Environment['DREAMCORE_VISUAL_TEST'] = if ($VisualTest) { '1' } else { '0' }
+$si.Environment['DREAMCORE_TEST_CONTROL'] = if ($TestControl) { '1' } else { '0' }
 $game = [System.Diagnostics.Process]::Start($si)
 $bridgeArgs = @('"' + $bridgePy + '"', '--host', '"' + $ServerAddress + '"', '--port', "$Port", '--directory', '"' + $bridgeDir + '"', '--identity-directory', '"' + $identityDir + '"', '--name', '"' + $Name.Replace('"', '') + '"', '--avatar', '"' + $AvatarId.Replace('"', '') + '"', '--game-pid', "$($game.Id)")
 $bridge = Start-Process -FilePath $python -ArgumentList $bridgeArgs -WorkingDirectory $serverDir -PassThru
 Write-Host "Client $Name started (game PID $($game.Id), bridge PID $($bridge.Id))."
+if ($TestControl) { Write-Host "Test-control directory: $bridgeDir" }
 
