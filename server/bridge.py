@@ -27,10 +27,13 @@ class Bridge:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.outbox = self.directory / "outbox.tsv"
         self.inbox = self.directory / "inbox.tsv"
-        self.token_path = self.directory / "resume.token"
+        identity_directory = Path(args.identity_directory) if args.identity_directory else self.directory
+        identity_directory.mkdir(parents=True, exist_ok=True)
+        self.token_path = identity_directory / "resume.token"
         self.outbox.touch()
         self.inbox.touch()
-        self.outbox_offset = 0
+        # Commands from previous runs must never be sent again.
+        self.outbox_offset = self.outbox.stat().st_size
         self.writer: asyncio.StreamWriter | None = None
         self.connected = asyncio.Event()
         self.stop = asyncio.Event()
@@ -62,7 +65,8 @@ class Bridge:
                 self.connected.set()
                 self.emit("connection", "connected", str(self.args.host), str(self.args.port))
                 await self.read_loop(reader)
-            except (ConnectionError, OSError, asyncio.IncompleteReadError) as exc:
+                self.emit("connection", "disconnected", "Server closed the connection")
+            except (ConnectionError, OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as exc:
                 self.emit("connection", "disconnected", str(exc))
             finally:
                 self.connected.clear()
@@ -96,14 +100,12 @@ class Bridge:
             self.emit(
                 "welcome",
                 packet.get("player_id", ""),
-                token,
+                "",  # The game does not need the credential in its inbox.
                 packet.get("name", ""),
                 packet.get("avatar_id", ""),
                 packet.get("stage_id", "hub"),
                 json.dumps(packet.get("stages", []), separators=(",", ":")),
             )
-            for objective in packet.get("objectives", []):
-                self.emit("objective", objective.get("beacon_id", ""), objective.get("complete", 0))
         elif kind == "snapshot":
             self.emit("snapshot", packet.get("stage_id", ""), len(packet.get("players", [])))
             for player in packet.get("players", []):
@@ -132,8 +134,6 @@ class Bridge:
                 )
         elif kind == "chat":
             self.emit("chat", packet.get("player_id", ""), packet.get("name", ""), packet.get("stage_id", ""), packet.get("text", ""))
-        elif kind == "objective":
-            self.emit("objective_update", packet.get("beacon_id", ""), json.dumps(packet.get("objectives", []), separators=(",", ":")), json.dumps(packet.get("unlocked_stages", []), separators=(",", ":")))
         elif kind == "stage_changed":
             self.emit("stage_changed", packet.get("stage_id", ""))
         elif kind == "error":
@@ -141,7 +141,7 @@ class Bridge:
 
     async def send_json(self, packet: dict[str, Any]) -> None:
         if not self.writer or self.writer.is_closing():
-            return
+            raise ConnectionError("bridge is disconnected")
         self.writer.write((json.dumps(packet, separators=(",", ":")) + "\n").encode())
         await self.writer.drain()
 
@@ -149,12 +149,18 @@ class Bridge:
         while not self.stop.is_set():
             if self.writer and not self.writer.is_closing():
                 try:
-                    with self.outbox.open("r", encoding="utf-8") as handle:
+                    with self.outbox.open("rb") as handle:
                         handle.seek(self.outbox_offset)
-                        chunk = handle.read()
-                        self.outbox_offset = handle.tell()
-                    for raw in chunk.splitlines():
-                        await self.forward(raw.split("\t"))
+                        while self.writer and not self.writer.is_closing():
+                            raw = handle.readline()
+                            if not raw or not raw.endswith(b"\n"):
+                                break
+                            await self.forward(raw.rstrip(b"\r\n").decode("utf-8").split("\t"))
+                            self.outbox_offset = handle.tell()
+                except (ConnectionError, BrokenPipeError):
+                    # Keep the unsent command and let connect_loop reconnect.
+                    if self.writer:
+                        self.writer.close()
                 except (OSError, UnicodeError) as exc:
                     self.emit("error", "outbox", str(exc))
             await asyncio.sleep(0.05)
@@ -170,8 +176,6 @@ class Bridge:
                 await self.send_json({"type": "chat", "text": "\t".join(parts[1:])})
             elif kind == "stage" and len(parts) >= 2:
                 await self.send_json({"type": "stage_enter", "stage_id": parts[1]})
-            elif kind == "beacon" and len(parts) >= 2:
-                await self.send_json({"type": "beacon_activate", "beacon_id": parts[1]})
             elif kind == "roster":
                 await self.send_json({"type": "roster"})
             elif kind == "ping":
@@ -179,8 +183,43 @@ class Bridge:
         except (ValueError, TypeError) as exc:
             self.emit("error", "outbox_message", str(exc))
 
+    async def monitor_game(self, pid: int) -> None:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel.WaitForSingleObject.restype = wintypes.DWORD
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if not handle:
+                return
+            try:
+                while kernel.WaitForSingleObject(handle, 0) == 0x102:  # WAIT_TIMEOUT
+                    await asyncio.sleep(1)
+            finally:
+                kernel.CloseHandle(handle)
+        else:
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                await asyncio.sleep(1)
+
     async def run(self) -> None:
-        await asyncio.gather(self.connect_loop(), self.outbox_loop())
+        tasks = [asyncio.create_task(self.connect_loop()), asyncio.create_task(self.outbox_loop())]
+        if self.args.game_pid:
+            tasks.append(asyncio.create_task(self.monitor_game(self.args.game_pid)))
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self.stop.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def main() -> None:
@@ -188,6 +227,8 @@ def main() -> None:
     parser.add_argument("--host", default=os.environ.get("DREAMCORE_SERVER_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("DREAMCORE_SERVER_PORT", "8787")))
     parser.add_argument("--directory", required=True)
+    parser.add_argument("--identity-directory", help="Persistent directory for the resume token")
+    parser.add_argument("--game-pid", type=int, help="Stop the bridge when this game exits")
     parser.add_argument("--name", default=os.environ.get("DREAMCORE_PLAYER_NAME", "Explorer"))
     parser.add_argument("--avatar", default=os.environ.get("DREAMCORE_AVATAR_ID", "dreamcore_default"))
     parser.add_argument("--reconnect-delay", type=float, default=2.0)

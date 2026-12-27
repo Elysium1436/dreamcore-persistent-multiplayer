@@ -30,28 +30,8 @@ CHAT_WINDOW = 5.0
 CHAT_LIMIT = 8
 
 STAGES: dict[str, dict[str, Any]] = {
-    "hub": {"map": "/Game/Valen/Maps/MainMenuMap", "unlock_after": None},
-    "dreampools": {
-        "map": "/Game/Maps/Dreampools/Dreampools",
-        "unlock_after": None,
-    },
-    "signal_core": {
-        "map": "/Game/Maps/Dreampools/Dreampools",
-        "unlock_after": None,
-    },
-}
-
-BEACONS: dict[str, dict[str, Any]] = {
-    # Coordinates are intentionally configuration, not baked into the protocol.
-    # Adjust them after we identify the final beacon actors in each level.
-    "signal_dreampools": {
-        "stage": "dreampools",
-        "x": 500.0,
-        "y": -850.0,
-        "z": 690.0,
-        "radius": 180.0,
-        "label": "Dreampools signal beacon",
-    },
+    "hub": {"map": "/Game/Valen/Maps/MainMenuMap"},
+    "dreampools": {"map": "/Game/Maps/Dreampools/Dreampools"},
 }
 
 
@@ -92,18 +72,11 @@ class Store:
                 banned INTEGER NOT NULL DEFAULT 0,
                 muted INTEGER NOT NULL DEFAULT 0
             );
-            CREATE TABLE IF NOT EXISTS objectives (
-                beacon_id TEXT PRIMARY KEY,
-                complete INTEGER NOT NULL DEFAULT 0,
-                completed_by TEXT,
-                completed_at REAL
-            );
             """
         )
-        for beacon_id in BEACONS:
-            self.db.execute(
-                "INSERT OR IGNORE INTO objectives(beacon_id) VALUES (?)", (beacon_id,)
-            )
+        # Online status is process-local; a crash must not leave ghost players.
+        # Existing progression tables, if any, are deliberately preserved.
+        self.db.execute("UPDATE players SET online = 0 WHERE online != 0")
         self.db.commit()
 
     def player_by_resume(self, resume: str) -> sqlite3.Row | None:
@@ -140,18 +113,6 @@ class Store:
         )
         self.db.commit()
 
-    def objective_rows(self) -> list[sqlite3.Row]:
-        return list(self.db.execute("SELECT * FROM objectives ORDER BY beacon_id"))
-
-    def complete_objective(self, beacon_id: str, player_id: str) -> bool:
-        cur = self.db.execute(
-            "UPDATE objectives SET complete=1,completed_by=?,completed_at=? "
-            "WHERE beacon_id=? AND complete=0",
-            (player_id, now(), beacon_id),
-        )
-        self.db.commit()
-        return cur.rowcount == 1
-
     def set_online(self, player_id: str, online: bool) -> None:
         self.update_player(player_id, online=1 if online else 0)
 
@@ -161,9 +122,6 @@ class Store:
             "WHERE banned=0 ORDER BY name COLLATE NOCASE"
         )
         return [dict(row) for row in rows]
-
-    def objective_state(self) -> list[dict[str, Any]]:
-        return [dict(row) for row in self.objective_rows()]
 
 
 @dataclass
@@ -189,7 +147,10 @@ class Client:
     async def close(self) -> None:
         if not self.writer.is_closing():
             self.writer.close()
+        try:
             await self.writer.wait_closed()
+        except (ConnectionError, OSError):
+            pass
 
 
 class DreamcoreServer:
@@ -256,9 +217,11 @@ class DreamcoreServer:
             client.player_id, client.resume_token = self.store.create_player(name, avatar)
         assert client.player_id and client.resume_token
         old = self.clients.get(client.player_id)
+        # Install the replacement before closing the old connection. Its
+        # finally-handler must not mark the new session offline.
+        self.clients[client.player_id] = client
         if old:
             await old.close()
-        self.clients[client.player_id] = client
         self.store.set_online(client.player_id, True)
         return True
 
@@ -273,14 +236,14 @@ class DreamcoreServer:
                 "name": row["name"],
                 "avatar_id": row["avatar_id"],
                 "stage_id": row["stage_id"],
-                "stages": self.unlocked_stages(),
+                "stages": list(STAGES),
                 "objectives": [],
             }
         )
         await self.send_roster(client)
 
     async def dispatch(self, client: Client, message: dict[str, Any]) -> None:
-        if not client.player_id:
+        if not client.player_id or self.clients.get(client.player_id) is not client:
             return
         kind = message.get("type")
         if kind == "ping":
@@ -291,8 +254,6 @@ class DreamcoreServer:
             await self.chat(client, message)
         elif kind == "stage_enter":
             await self.stage_enter(client, message)
-        elif kind == "beacon_activate":
-            await self.beacon_activate(client, message)
         elif kind == "roster":
             await self.send_roster(client)
         elif kind == "moderate":
@@ -300,14 +261,16 @@ class DreamcoreServer:
         else:
             await client.send({"type": "error", "code": "unknown_message", "message_type": kind})
 
-    async def state(self, client: Client, message: dict[str, Any]) -> None:
-        stage = clean_text(message.get("stage_id"), 64)
+    async def state(self, client: Client, message: dict[str, Any]) -> bool:
+        # Unreal package paths can exceed 64 characters; preserving them
+        # prevents unrelated stages with the same prefix from being merged.
+        stage = clean_text(message.get("stage_id"), 256)
         if not stage:
             await client.send({"type": "error", "code": "unknown_stage", "stage_id": stage})
-            return
+            return False
         # Stages are an open social-space catalog. Unknown IDs are accepted so
         # the map catalog can grow without a server binary update.
-        STAGES.setdefault(stage, {"map": stage, "unlock_after": None})
+        STAGES.setdefault(stage, {"map": stage})
         row = self.store.player(client.player_id)
         fields: dict[str, Any] = {
             "stage_id": stage,
@@ -318,11 +281,13 @@ class DreamcoreServer:
             "anim_state": clean_text(message.get("anim_state"), 32) or "idle",
         }
         self.store.update_player(client.player_id, **fields)
-        # No objective or progression gate: stage movement is always allowed.
+        return True
 
     async def stage_enter(self, client: Client, message: dict[str, Any]) -> None:
-        await self.state(client, {**message, "type": "state"})
-        await client.send({"type": "stage_changed", "stage_id": message.get("stage_id")})
+        if not await self.state(client, {**message, "type": "state"}):
+            return
+        row = self.store.player(client.player_id)
+        await client.send({"type": "stage_changed", "stage_id": row["stage_id"]})
         await self.broadcast_roster()
 
     async def chat(self, client: Client, message: dict[str, Any]) -> None:
@@ -343,27 +308,6 @@ class DreamcoreServer:
             "stage_id": row["stage_id"],
             "text": text,
             "server_time": t,
-        }
-        await self.broadcast(packet)
-
-    async def beacon_activate(self, client: Client, message: dict[str, Any]) -> None:
-        beacon_id = clean_text(message.get("beacon_id"), 64)
-        beacon = BEACONS.get(beacon_id)
-        row = self.store.player(client.player_id)
-        if not beacon or row["stage_id"] != beacon["stage"]:
-            await client.send({"type": "error", "code": "invalid_beacon"})
-            return
-        await self.complete_beacon(client, beacon_id)
-
-    async def complete_beacon(self, client: Client, beacon_id: str) -> None:
-        if not self.store.complete_objective(beacon_id, client.player_id):
-            return
-        packet = {
-            "type": "objective",
-            "beacon_id": beacon_id,
-            "objectives": self.store.objective_state(),
-            "unlocked_stages": self.unlocked_stages(),
-            "completed_by": client.player_id,
         }
         await self.broadcast(packet)
 
@@ -388,17 +332,22 @@ class DreamcoreServer:
     async def send_roster(self, client: Client) -> bool:
         return await client.send({"type": "roster", "players": self.store.roster()})
 
+    def remove_current(self, player_id: str, client: Client) -> bool:
+        if self.clients.get(player_id) is not client:
+            return False
+        self.clients.pop(player_id, None)
+        self.store.set_online(player_id, False)
+        return True
+
     async def broadcast_roster(self) -> None:
         for player_id, client in list(self.clients.items()):
             if not await self.send_roster(client):
-                self.clients.pop(player_id, None)
-                self.store.set_online(player_id, False)
+                self.remove_current(player_id, client)
 
     async def broadcast(self, packet: dict[str, Any]) -> None:
         for player_id, client in list(self.clients.items()):
             if not await client.send(packet):
-                self.clients.pop(player_id, None)
-                self.store.set_online(player_id, False)
+                self.remove_current(player_id, client)
 
     async def broadcast_snapshots(self) -> None:
         rows = [dict(row) for row in self.store.db.execute(
@@ -409,8 +358,7 @@ class DreamcoreServer:
             own = self.store.player(client.player_id)
             visible = [row for row in rows if row["stage_id"] == own["stage_id"]]
             if not await client.send({"type": "snapshot", "stage_id": own["stage_id"], "players": visible}):
-                self.clients.pop(client.player_id, None)
-                self.store.set_online(client.player_id, False)
+                self.remove_current(client.player_id, client)
 
     async def maintenance(self) -> None:
         last_ping = 0.0
@@ -419,13 +367,11 @@ class DreamcoreServer:
             t = now()
             for player_id, client in list(self.clients.items()):
                 if t - client.last_seen > PLAYER_TIMEOUT:
-                    self.store.set_online(player_id, False)
+                    self.remove_current(player_id, client)
                     await client.close()
-                    self.clients.pop(player_id, None)
                 elif t - getattr(client, "last_ping", 0.0) >= PING_INTERVAL:
                     if not await client.send({"type": "ping", "server_time": t}):
-                        self.store.set_online(player_id, False)
-                        self.clients.pop(player_id, None)
+                        self.remove_current(player_id, client)
                         await client.close()
                         continue
                     client.last_ping = t
@@ -435,29 +381,9 @@ class DreamcoreServer:
                 last_ping = t
 
     async def disconnect(self, client: Client) -> None:
-        if client.player_id and self.clients.get(client.player_id) is client:
-            self.clients.pop(client.player_id, None)
-            self.store.set_online(client.player_id, False)
+        if client.player_id and self.remove_current(client.player_id, client):
             await self.broadcast_roster()
         await client.close()
-
-    def stage_unlocked(self, stage_id: str) -> bool:
-        return stage_id in STAGES
-
-    def unlocked_stages(self) -> list[str]:
-        return [stage_id for stage_id in STAGES if self.stage_unlocked(stage_id)]
-
-    def nearby_beacon(self, stage: str, x: float, y: float, z: float) -> str | None:
-        for beacon_id, beacon in BEACONS.items():
-            if beacon["stage"] != stage:
-                continue
-            distance_sq = sum(
-                (value - target) ** 2
-                for value, target in ((x, beacon["x"]), (y, beacon["y"]), (z, beacon["z"]))
-            )
-            if distance_sq <= beacon["radius"] ** 2:
-                return beacon_id
-        return None
 
 
 def main() -> None:

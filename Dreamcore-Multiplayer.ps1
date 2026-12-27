@@ -5,12 +5,15 @@ param(
     [int]$Port = 8787,
     [string]$Name = 'Explorer',
     [string]$AvatarId = 'dreamcore_default',
-    [string]$Instance = ('player-' + $PID),
+    [string]$Instance = 'default',
     [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Dreamcore',
     [switch]$VisualTest
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Instance -notmatch '^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$') {
+    throw 'Instance must be 1-64 letters, digits, spaces, underscores or hyphens, starting with a letter or digit.'
+}
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $serverDir = Join-Path $root 'server'
 $serverPy = Join-Path $serverDir 'server.py'
@@ -28,10 +31,9 @@ $clientExe = Join-Path $win64 'DreamcoreClient.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "Dreamcore was not found at $GameDir" }
 if (-not (Test-Path -LiteralPath $clientExe)) { New-Item -ItemType HardLink -Path $clientExe -Target $exe | Out-Null }
 
-$bridgeDir = Join-Path $env:LOCALAPPDATA ("DreamcoreMP\" + $Instance)
+$identityDir = Join-Path $env:LOCALAPPDATA ("DreamcoreMP\" + $Instance)
+$bridgeDir = Join-Path $identityDir ('session-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $bridgeDir -Force | Out-Null
-$bridgeArgs = @('--host', $ServerAddress, '--port', "$Port", '--directory', $bridgeDir, '--name', $Name, '--avatar', $AvatarId)
-$bridge = Start-Process -FilePath $python -ArgumentList (@($bridgePy) + $bridgeArgs) -WorkingDirectory $serverDir -PassThru
 
 $si = [System.Diagnostics.ProcessStartInfo]::new()
 $si.FileName = $clientExe
@@ -46,5 +48,7 @@ $si.Environment['DREAMCORE_AVATAR_ID'] = $AvatarId
 $si.Environment['DREAMCORE_STAGE'] = 'dreampools'
 $si.Environment['DREAMCORE_VISUAL_TEST'] = if ($VisualTest) { '1' } else { '0' }
 $game = [System.Diagnostics.Process]::Start($si)
+$bridgeArgs = @('"' + $bridgePy + '"', '--host', '"' + $ServerAddress + '"', '--port', "$Port", '--directory', '"' + $bridgeDir + '"', '--identity-directory', '"' + $identityDir + '"', '--name', '"' + $Name.Replace('"', '') + '"', '--avatar', '"' + $AvatarId.Replace('"', '') + '"', '--game-pid', "$($game.Id)")
+$bridge = Start-Process -FilePath $python -ArgumentList $bridgeArgs -WorkingDirectory $serverDir -PassThru
 Write-Host "Client $Name started (game PID $($game.Id), bridge PID $($bridge.Id))."
 
