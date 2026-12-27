@@ -175,12 +175,16 @@ class Client:
     last_seen: float = field(default_factory=now)
     chat_times: list[float] = field(default_factory=list)
 
-    async def send(self, payload: dict[str, Any]) -> None:
+    async def send(self, payload: dict[str, Any]) -> bool:
         if self.writer.is_closing():
-            return
+            return False
         payload.setdefault("protocol", PROTOCOL_VERSION)
-        self.writer.write((json.dumps(payload, separators=(",", ":")) + "\n").encode())
-        await self.writer.drain()
+        try:
+            self.writer.write((json.dumps(payload, separators=(",", ":")) + "\n").encode())
+            await self.writer.drain()
+            return True
+        except (ConnectionError, BrokenPipeError, asyncio.IncompleteReadError):
+            return False
 
     async def close(self) -> None:
         if not self.writer.is_closing():
@@ -381,16 +385,20 @@ class DreamcoreServer:
         else:
             await client.send({"type": "error", "code": "unknown_moderation_action"})
 
-    async def send_roster(self, client: Client) -> None:
-        await client.send({"type": "roster", "players": self.store.roster()})
+    async def send_roster(self, client: Client) -> bool:
+        return await client.send({"type": "roster", "players": self.store.roster()})
 
     async def broadcast_roster(self) -> None:
-        for client in list(self.clients.values()):
-            await self.send_roster(client)
+        for player_id, client in list(self.clients.items()):
+            if not await self.send_roster(client):
+                self.clients.pop(player_id, None)
+                self.store.set_online(player_id, False)
 
     async def broadcast(self, packet: dict[str, Any]) -> None:
-        for client in list(self.clients.values()):
-            await client.send(packet)
+        for player_id, client in list(self.clients.items()):
+            if not await client.send(packet):
+                self.clients.pop(player_id, None)
+                self.store.set_online(player_id, False)
 
     async def broadcast_snapshots(self) -> None:
         rows = [dict(row) for row in self.store.db.execute(
@@ -400,7 +408,9 @@ class DreamcoreServer:
         for client in list(self.clients.values()):
             own = self.store.player(client.player_id)
             visible = [row for row in rows if row["stage_id"] == own["stage_id"]]
-            await client.send({"type": "snapshot", "stage_id": own["stage_id"], "players": visible})
+            if not await client.send({"type": "snapshot", "stage_id": own["stage_id"], "players": visible}):
+                self.clients.pop(client.player_id, None)
+                self.store.set_online(client.player_id, False)
 
     async def maintenance(self) -> None:
         last_ping = 0.0
@@ -413,7 +423,11 @@ class DreamcoreServer:
                     await client.close()
                     self.clients.pop(player_id, None)
                 elif t - getattr(client, "last_ping", 0.0) >= PING_INTERVAL:
-                    await client.send({"type": "ping", "server_time": t})
+                    if not await client.send({"type": "ping", "server_time": t}):
+                        self.store.set_online(player_id, False)
+                        self.clients.pop(player_id, None)
+                        await client.close()
+                        continue
                     client.last_ping = t
             await self.broadcast_snapshots()
             if t - last_ping >= PING_INTERVAL:
