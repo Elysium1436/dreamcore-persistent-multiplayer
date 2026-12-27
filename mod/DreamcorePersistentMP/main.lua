@@ -14,6 +14,7 @@ local snapshotSeen = {}
 local snapshotExpected = 0
 local lastLocation = nil
 local lastStatus = 0
+local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 
 local stageMaps = {
     hub = "/Game/Valen/Maps/MainMenuMap",
@@ -52,7 +53,7 @@ local function status(message)
     local engine = UEHelpers.GetEngine()
     if engine and engine:IsValid() then
         pcall(function()
-            engine:AddOnScreenDebugMessage(-1, 4.0, {R = 0.75, G = 0.9, B = 1.0, A = 1.0}, message)
+            engine:AddOnScreenDebugMessage(42001, 2.0, {R = 0.75, G = 0.9, B = 1.0, A = 1.0}, message)
         end)
     end
 end
@@ -115,6 +116,33 @@ local function setPuppetTransform(puppet, x, y, z, yaw)
     end
 end
 
+local function forcePuppetComponentsVisible(puppet)
+    local ownerAddress = puppet:GetAddress()
+    for _, componentClass in ipairs({"SkeletalMeshComponent", "StaticMeshComponent"}) do
+        local components = FindAllOf(componentClass) or {}
+        for _, component in ipairs(components) do
+            if component and component:IsValid() then
+                local outer = component:GetOuter()
+                if outer and outer:IsValid() and outer:GetAddress() == ownerAddress then
+                    pcall(function() component:SetVisibility(true, true) end)
+                    pcall(function() component:SetHiddenInGame(false) end)
+                    pcall(function() component:SetOwnerNoSee(false) end)
+                    pcall(function() component:SetOnlyOwnerSee(false) end)
+                    pcall(function()
+                        local sourcePawn = localPawn()
+                        local sourceMesh = sourcePawn and (sourcePawn.CharacterMesh0 or sourcePawn.Mesh)
+                        local asset = sourceMesh and sourceMesh:GetSkeletalMeshAsset()
+                        if asset and asset:IsValid() then
+                            component:SetSkeletalMesh(asset, true)
+                            component:SetVisibility(true, true)
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end
+
 local function ensurePuppet(id, player)
     local existing = remotePlayers[id]
     if existing and existing.actor and existing.actor:IsValid() then
@@ -129,15 +157,27 @@ local function ensurePuppet(id, player)
     if not puppet or not puppet:IsValid() then
         return nil
     end
+    pcall(function() puppet:SetActorHiddenInGame(false) end)
     pcall(function() puppet:SetActorEnableCollision(false) end)
-    pcall(function() puppet:SetActorTickEnabled(false) end)
+    pcall(function() puppet:SetActorTickEnabled(true) end)
+    pcall(function() puppet:DispatchBeginPlay() end)
     pcall(function()
         if puppet.Mesh and puppet.Mesh:IsValid() then
             puppet.Mesh:SetVisibility(true, true)
+            puppet.Mesh:SetHiddenInGame(false)
+            puppet.Mesh:SetOwnerNoSee(false)
+            puppet.Mesh:SetOnlyOwnerSee(false)
         end
     end)
+    pcall(function()
+        if puppet.FirstPersonMesh and puppet.FirstPersonMesh:IsValid() then
+            puppet.FirstPersonMesh:SetVisibility(false, true)
+        end
+    end)
+    forcePuppetComponentsVisible(puppet)
     local record = {actor = puppet, name = player.name, avatar = player.avatar}
     remotePlayers[id] = record
+    status("Visible remote puppet: " .. player.name)
     return record
 end
 
@@ -200,6 +240,21 @@ local function handlePlayer(parts)
         return
     end
     record.target = player
+    if visualTestMode then
+        local controller = UEHelpers.GetPlayerController()
+        local camera = controller and controller.PlayerCameraManager
+        if camera and camera:IsValid() then
+            local location = camera:GetCameraLocation()
+            local rotation = camera:GetCameraRotation()
+            local radians = (rotation.Yaw or 0) * 0.01745329252
+            record.target.x = location.X + math.cos(radians) * 300
+            record.target.y = location.Y + math.sin(radians) * 300
+            local pawn = localPawn()
+            local pawnLocation = pawn and pawn:K2_GetActorLocation()
+            record.target.z = pawnLocation and pawnLocation.Z or (location.Z - 40)
+            record.target.yaw = (rotation.Yaw or 0) + 180
+        end
+    end
     record.name = player.name
     record.avatar = player.avatar
     finishSnapshot()
@@ -244,6 +299,7 @@ end
 
 local function tickPuppets()
     local now = os.clock()
+    local names = {}
     for _, record in pairs(remotePlayers) do
         local actor = record.actor
         local target = record.target
@@ -255,6 +311,11 @@ local function tickPuppets()
             setPuppetTransform(actor, x, y, z, target.yaw)
             record.lastUpdate = now
         end
+        if record.name then table.insert(names, record.name) end
+    end
+    if #names > 0 and now - lastStatus > 1.0 then
+        lastStatus = now
+        status("Remote players in " .. currentStage .. ": " .. table.concat(names, ", "))
     end
 end
 
@@ -294,6 +355,12 @@ RegisterConsoleCommandHandler("mp_roster", function()
     return true
 end)
 
+RegisterConsoleCommandHandler("mp_visual_test", function()
+    visualTestMode = not visualTestMode
+    status("Visual test mode " .. (visualTestMode and "on" or "off"))
+    return true
+end)
+
 RegisterKeyBind(Key.F6, {}, function() openStage("dreampools") end)
 RegisterKeyBind(Key.F7, {}, function() openStage("hub") end)
 RegisterKeyBind(Key.F8, {}, function() appendLine("roster") end)
@@ -311,4 +378,4 @@ ExecuteInGameThreadWithDelay(2000, function()
     end
 end)
 
-status("Social multiplayer base loaded (instance " .. instance .. ")")
+status("Social multiplayer base loaded (instance " .. instance .. ", visual test " .. (visualTestMode and "on" or "off") .. ")")

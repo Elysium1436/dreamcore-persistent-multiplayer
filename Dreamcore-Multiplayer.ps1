@@ -6,7 +6,8 @@ param(
     [string]$Name = 'Explorer',
     [string]$AvatarId = 'dreamcore_default',
     [string]$Instance = ('player-' + $PID),
-    [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Dreamcore'
+    [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Dreamcore',
+    [switch]$VisualTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,7 @@ $si.Environment['DREAMCORE_BRIDGE_DIR'] = $bridgeDir
 $si.Environment['DREAMCORE_PLAYER_NAME'] = $Name
 $si.Environment['DREAMCORE_AVATAR_ID'] = $AvatarId
 $si.Environment['DREAMCORE_STAGE'] = 'dreampools'
+$si.Environment['DREAMCORE_VISUAL_TEST'] = if ($VisualTest) { '1' } else { '0' }
 $game = [System.Diagnostics.Process]::Start($si)
 Write-Host "Client $Name started (game PID $($game.Id), bridge PID $($bridge.Id))."
 
