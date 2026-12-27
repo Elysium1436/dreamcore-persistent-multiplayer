@@ -132,10 +132,11 @@ end
 
 local function configureSkeletalProxy(proxy)
     local sourcePawn = localPawn()
-    local sourceMesh = sourcePawn and (sourcePawn.CharacterMesh0 or sourcePawn.Mesh)
+    local sourceMesh = sourcePawn and sourcePawn.Mesh
     local asset = nil
     if sourceMesh and sourceMesh:IsValid() then
-        pcall(function() asset = sourceMesh:GetSkeletalMeshAsset() end)
+        local ok, result = pcall(function() return sourceMesh:GetSkeletalMeshAsset() end)
+        if ok then asset = result end
     end
     local ownerAddress = proxy:GetAddress()
     local components = FindAllOf("SkeletalMeshComponent") or {}
@@ -144,8 +145,8 @@ local function configureSkeletalProxy(proxy)
             local outer = component:GetOuter()
             if outer and outer:IsValid() and outer:GetAddress() == ownerAddress then
                 if asset and asset:IsValid() then
-                    pcall(function() component:SetSkeletalMesh(asset, true) end)
-                    pcall(function() component:SetSkeletalMesh(asset) end)
+                    local ok, err = pcall(function() component:SetSkeletalMeshAsset(asset) end)
+                    if not ok then print("[DreamcorePersistentMP] mesh assignment failed: " .. tostring(err) .. "\n") end
                 end
                 pcall(function() component:RegisterComponent() end)
                 pcall(function() component:Activate(true) end)
@@ -208,9 +209,6 @@ local function ensurePuppet(id, player)
     pcall(function() puppet:SetActorEnableCollision(false) end)
     pcall(function() puppet:SetActorTickEnabled(true) end)
     pcall(function() puppet:DispatchBeginPlay() end)
-    if visualTestMode then
-        pcall(function() puppet:SetActorScale3D({X = 3, Y = 3, Z = 3}) end)
-    end
     pcall(function()
         if puppet.Mesh and puppet.Mesh:IsValid() then
             puppet.Mesh:SetVisibility(true, true)
@@ -298,8 +296,8 @@ local function handlePlayer(parts)
             local location = camera:GetCameraLocation()
             local rotation = camera:GetCameraRotation()
             local radians = (rotation.Yaw or 0) * 0.01745329252
-            record.target.x = location.X + math.cos(radians) * 100
-            record.target.y = location.Y + math.sin(radians) * 100
+            record.target.x = location.X + math.cos(radians) * 300
+            record.target.y = location.Y + math.sin(radians) * 300
             local pawn = localPawn()
             local pawnLocation = pawn and pawn:K2_GetActorLocation()
             record.target.z = pawnLocation and pawnLocation.Z or (location.Z - 40)
