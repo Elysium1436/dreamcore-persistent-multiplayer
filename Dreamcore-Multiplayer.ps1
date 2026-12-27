@@ -1,0 +1,48 @@
+param(
+    [ValidateSet('Server','Client')]
+    [string]$Mode = 'Client',
+    [string]$ServerAddress = '127.0.0.1',
+    [int]$Port = 8787,
+    [string]$Name = 'Explorer',
+    [string]$AvatarId = 'dreamcore_default',
+    [string]$Instance = ('player-' + $PID),
+    [string]$GameDir = 'C:\Program Files (x86)\Steam\steamapps\common\Dreamcore'
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$serverDir = Join-Path $root 'server'
+$serverPy = Join-Path $serverDir 'server.py'
+$bridgePy = Join-Path $serverDir 'bridge.py'
+$python = (Get-Command python -ErrorAction Stop).Source
+
+if ($Mode -eq 'Server') {
+    & $python $serverPy --host 0.0.0.0 --port $Port --db (Join-Path $serverDir 'dreamcore-multiplayer.sqlite3')
+    exit $LASTEXITCODE
+}
+
+$win64 = Join-Path $GameDir 'Dreamcore\Binaries\Win64'
+$exe = Join-Path $win64 'Dreamcore-Win64-Shipping.exe'
+$clientExe = Join-Path $win64 'DreamcoreClient.exe'
+if (-not (Test-Path -LiteralPath $exe)) { throw "Dreamcore was not found at $GameDir" }
+if (-not (Test-Path -LiteralPath $clientExe)) { New-Item -ItemType HardLink -Path $clientExe -Target $exe | Out-Null }
+
+$bridgeDir = Join-Path $env:LOCALAPPDATA ("DreamcoreMP\" + $Instance)
+New-Item -ItemType Directory -Path $bridgeDir -Force | Out-Null
+$bridgeArgs = @('--host', $ServerAddress, '--port', "$Port", '--directory', $bridgeDir, '--name', $Name, '--avatar', $AvatarId)
+$bridge = Start-Process -FilePath $python -ArgumentList (@($bridgePy) + $bridgeArgs) -WorkingDirectory $serverDir -PassThru
+
+$si = [System.Diagnostics.ProcessStartInfo]::new()
+$si.FileName = $clientExe
+$si.WorkingDirectory = $win64
+$si.UseShellExecute = $false
+$si.Arguments = '-NoSteam -windowed -ResX=1280 -ResY=720'
+$si.Environment['DREAMCORE_ROLE'] = 'client'
+$si.Environment['DREAMCORE_INSTANCE'] = $Instance
+$si.Environment['DREAMCORE_BRIDGE_DIR'] = $bridgeDir
+$si.Environment['DREAMCORE_PLAYER_NAME'] = $Name
+$si.Environment['DREAMCORE_AVATAR_ID'] = $AvatarId
+$si.Environment['DREAMCORE_STAGE'] = 'dreampools'
+$game = [System.Diagnostics.Process]::Start($si)
+Write-Host "Client $Name started (game PID $($game.Id), bridge PID $($bridge.Id))."
+
