@@ -22,7 +22,7 @@ The installer downloads the pinned UE4SS release from its official repository, v
 
 ## Connect
 
-On Windows, double-click `Start Multiplayer.cmd`. Enter your name, profile and server address, then choose **Join server**. To host on this computer, choose **Host server on this PC** first, then join using `127.0.0.1`. Friends need a reachable address and the configured TCP port; the host may need to configure their network and firewall.
+On Windows, double-click `Start Multiplayer.cmd`. Enter your name, profile and server address, then choose **Join server**. To host on this computer, choose **Host server on this PC** first, then join using `127.0.0.1`. Use **Copy invite code** to combine an address your friends can reach with the TCP port; they can paste that code into **Server address**. A suggested local address is for the same local network only. Internet friends need a reachable public address and port, and the host may need to configure their network and firewall. The code does not open ports or use Steam invites.
 
 For command-line use:
 

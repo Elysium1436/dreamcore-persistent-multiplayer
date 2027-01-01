@@ -30,6 +30,7 @@ local testControlOffset = 0
 local testControlPending = ""
 local testMove = nil
 local tracePuppetFrames = 0
+local testBoneTrace = nil
 local rosterExpected, rosterSeen, rosterEntries = 0, 0, {}
 local lastPuppetTickTime = nil
 
@@ -494,7 +495,14 @@ local function tickPuppets()
             if testControlEnabled and tracePuppetFrames > 0 then
                 debugEvent("pose", id, now or 0, position.x, position.y, position.z, tx, ty, tz)
             end
-            if record.animation then
+            if testControlEnabled and testBoneTrace and record.testMeshOverride then
+                pcall(function()
+                    local bone = record.component:GetSocketLocation(FName(testBoneTrace.name))
+                    local body = actor:K2_GetActorLocation()
+                    debugEvent("test_bone", id, testBoneTrace.name, now or 0, bone.X-body.X, bone.Y-body.Y, bone.Z-body.Z)
+                end)
+            end
+            if record.animation and not record.testMeshOverride then
                 local ok, err = record.animation.update(target.anim)
                 if not ok and not record.animationError then
                     record.animationError = true
@@ -518,6 +526,10 @@ local function tickPuppets()
         end
     end
     if tracePuppetFrames > 0 then tracePuppetFrames = tracePuppetFrames - 1 end
+    if testBoneTrace then
+        testBoneTrace.frames = testBoneTrace.frames - 1
+        if testBoneTrace.frames <= 0 then testBoneTrace = nil end
+    end
 end
 
 local function sendLocalState()
@@ -803,6 +815,94 @@ local function pollTestControl()
                 if propRead and prop and prop:IsValid() then debugEvent("asset_skeleton_property", args[2], prop:GetFullName()) end
             end)
             if not ok then debugEvent("asset_error", args[2], err) end
+        elseif args[1] == "test_mesh" then
+            local path = args[2] or ""
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    if path == "restore" then
+                        record.testMeshOverride = false
+                        if record.testOriginalAlignment then
+                            record.alignment = record.testOriginalAlignment
+                            record.testOriginalAlignment = nil
+                        end
+                        if record.testOriginalScale then
+                            record.actor:SetActorScale3D(record.testOriginalScale)
+                            record.testOriginalScale = nil
+                        end
+                        applyAvatar(record, record.avatar or "dreamcore_default")
+                        debugEvent("test_mesh_restored", id)
+                    elseif path:match("^/Game/") then
+                        local asset = LoadAsset(path)
+                        if not asset or not asset:IsValid() or not record.defaultMesh
+                            or asset:GetClass():GetAddress() ~= record.defaultMesh:GetClass():GetAddress() then
+                            debugEvent("test_mesh_unavailable", id, path); return
+                        end
+                        record.component:SetSkeletalMeshAsset(asset)
+                        record.testMeshOverride = true
+                        debugEvent("test_mesh_set", id, asset:GetFullName())
+                    end
+                end)
+                if not ok then debugEvent("test_mesh_error", id, err) end
+            end
+        elseif args[1] == "test_alignment" then
+            local x, y, z, yaw = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
+            if x and y and z and yaw then
+                for id, record in pairs(remotePlayers) do
+                    if not record.testOriginalAlignment then record.testOriginalAlignment = record.alignment end
+                    record.alignment = {x=x,y=y,z=z,yaw=yaw}
+                    debugEvent("test_alignment", id, x, y, z, yaw)
+                end
+            end
+        elseif args[1] == "test_visual" then
+            visualTestMode = args[2] == "on"
+            debugEvent("test_visual", visualTestMode and "on" or "off")
+        elseif args[1] == "test_scale" then
+            local value = tonumber(args[2])
+            if value and value >= 0.1 and value <= 3 then
+                for id, record in pairs(remotePlayers) do
+                    local ok, err = pcall(function()
+                        if not record.testOriginalScale then
+                            local v = record.actor:GetActorScale3D()
+                            record.testOriginalScale = {X=v.X,Y=v.Y,Z=v.Z}
+                        end
+                        record.actor:SetActorScale3D({X=value,Y=value,Z=value})
+                        debugEvent("test_scale", id, value)
+                    end)
+                    if not ok then debugEvent("test_scale_error", id, err) end
+                end
+            end
+        elseif args[1] == "inspect_bones" then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local component = record.component
+                    local count = component:GetNumBones()
+                    for index = 0, math.min(count, 128) - 1 do
+                        debugEvent("bone", id, index, component:GetBoneName(index):ToString())
+                    end
+                    debugEvent("bone_count", id, count)
+                end)
+                if not ok then debugEvent("bone_error", id, err) end
+            end
+        elseif args[1] == "trace_bone" then
+            local frames = tonumber(args[3])
+            if args[2] and frames and frames >= 1 and frames <= 120 then
+                testBoneTrace = {name=args[2],frames=math.floor(frames)}
+            end
+        elseif args[1] == "test_clip" and args[2] and args[2]:match("^/Game/") then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local clip = LoadAsset(args[2])
+                    local mesh = record.component:GetSkeletalMeshAsset()
+                    local skeleton = clip and clip:IsValid() and clip.Skeleton
+                    if not record.testMeshOverride or not skeleton or not skeleton:IsValid()
+                        or skeleton:GetAddress() ~= mesh:GetSkeleton():GetAddress() then
+                        debugEvent("test_clip_incompatible", id, args[2]); return
+                    end
+                    record.component:PlayAnimation(clip, true)
+                    debugEvent("test_clip_set", id, clip:GetFullName())
+                end)
+                if not ok then debugEvent("test_clip_error", id, err) end
+            end
         elseif args[1] == "sample_movement" then
             local ok, err = pcall(function()
                 local pawn = localPawn()

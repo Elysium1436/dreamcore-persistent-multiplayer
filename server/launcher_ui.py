@@ -2,17 +2,74 @@
 from __future__ import annotations
 
 import json
+import ipaddress
 import os
 import re
+import socket
 import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "DreamcoreMP" / "launcher.json"
 DEFAULT_GAME = r"C:\Program Files (x86)\Steam\steamapps\common\Dreamcore"
+
+
+def parse_endpoint(address: str, default_port: str | int) -> tuple[str, int]:
+    """Accept a hostname, host:port, bracketed IPv6 or Dreamcore join code."""
+    address = address.strip()
+    if not address or any(c.isspace() or ord(c) < 32 for c in address):
+        raise ValueError("Enter a valid server address or invite code.")
+    try:
+        bare_ip = ipaddress.ip_address(address)
+    except ValueError:
+        bare_ip = None
+    if bare_ip:
+        host, embedded_port = str(bare_ip), None
+    else:
+        url = address if "://" in address else "//" + address
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme not in ("", "dreamcoremp") or parsed.username is not None or parsed.password is not None:
+                raise ValueError
+            if parsed.path or parsed.query or parsed.fragment or not parsed.hostname:
+                raise ValueError
+            host, embedded_port = parsed.hostname, parsed.port
+        except ValueError:
+            raise ValueError("Enter a valid server address or invite code.") from None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if len(host) > 253 or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", host):
+            raise ValueError("Enter a valid server address or invite code.") from None
+    try:
+        number = embedded_port if embedded_port is not None else int(default_port)
+    except (ValueError, TypeError):
+        raise ValueError("Port must be a number between 1 and 65535.") from None
+    if not 1 <= number <= 65535:
+        raise ValueError("Port must be a number between 1 and 65535.")
+    return host, number
+
+
+def invite_code(host: str, port: str | int) -> str:
+    host, number = parse_endpoint(host, port)
+    if ":" in host:
+        host = f"[{host}]"
+    return f"dreamcoremp://{host}:{number}"
+
+
+def local_address() -> str:
+    """Suggest an IPv4 LAN address without contacting a web service."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))  # Route selection only; no packet is sent.
+            host = sock.getsockname()[0]
+            return host if not ipaddress.ip_address(host).is_loopback else ""
+    except OSError:
+        return ""
 
 
 def validate(name: str, instance: str, host: str, port: str, game: str) -> int:
@@ -20,14 +77,7 @@ def validate(name: str, instance: str, host: str, port: str, game: str) -> int:
         raise ValueError("Enter a player name.")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}", instance):
         raise ValueError("Profile must use letters, digits, spaces, underscores or hyphens.")
-    if not host.strip() or any(c in host for c in "\r\n\t\""):
-        raise ValueError("Enter a valid server address.")
-    try:
-        number = int(port)
-    except ValueError:
-        raise ValueError("Port must be a number between 1 and 65535.") from None
-    if not 1 <= number <= 65535:
-        raise ValueError("Port must be a number between 1 and 65535.")
+    _, number = parse_endpoint(host, port)
     exe = Path(game) / "Dreamcore/Binaries/Win64/Dreamcore-Win64-Shipping.exe"
     if not exe.is_file():
         raise ValueError("Dreamcore was not found in the selected game folder.")
@@ -48,8 +98,8 @@ class Launcher:
     def __init__(self, root: tk.Tk):
         self.root = root
         root.title("Dreamcore Multiplayer")
-        root.geometry("610x525")
-        root.minsize(560, 490)
+        root.geometry("660x545")
+        root.minsize(610, 510)
         root.configure(bg="#17282d")
         settings = {}
         try:
@@ -76,6 +126,7 @@ class Launcher:
         buttons.pack(fill="x")
         ttk.Button(buttons, text="Join server", command=self.join).pack(side="left")
         ttk.Button(buttons, text="Host server on this PC", command=self.host).pack(side="left", padx=(10, 0))
+        ttk.Button(buttons, text="Copy invite code", command=self.copy_invite).pack(side="left", padx=(10, 0))
         tk.Label(top, textvariable=self.status, fg="#cce1df", bg="#17282d", font=("Segoe UI", 9), wraplength=530, justify="left").pack(anchor="w", pady=(16, 0))
         tk.Label(top, text="In game: F5 chat  ·  F4 stages  ·  F3 avatars", fg="#a9c8c7", bg="#17282d", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 0))
 
@@ -97,13 +148,39 @@ class Launcher:
     def join(self):
         values = self.values()
         try:
-            port = validate(values["name"], values["instance"], values["host"], values["port"], values["game"])
+            host, port = parse_endpoint(values["host"], values["port"])
+            validate(values["name"], values["instance"], host, str(port), values["game"])
+            values["host"], values["port"] = host, str(port)
+            self.fields["host"].set(host)
+            self.fields["port"].set(str(port))
             self.save(values)
             args = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "Dreamcore-Multiplayer.ps1"), "-Mode", "Client", "-Name", values["name"], "-Instance", values["instance"], "-ServerAddress", values["host"], "-Port", str(port), "-GameDir", values["game"]]
             subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0)
             self.status.set("Launching Dreamcore. Open chat with F5 to see connection status.")
         except (ValueError, OSError) as exc:
             messagebox.showerror("Cannot launch", str(exc), parent=self.root)
+
+    def copy_invite(self):
+        values = self.values()
+        suggested = values["host"]
+        if suggested in ("", "127.0.0.1", "localhost", "::1"):
+            suggested = local_address()
+        address = simpledialog.askstring(
+            "Invite friends",
+            "Enter an address your friends can reach.\n\n"
+            "A local address works only on the same network.\n"
+            "Internet friends need your public address and TCP port.",
+            initialvalue=suggested, parent=self.root,
+        )
+        if address is None:
+            return
+        try:
+            code = invite_code(address, values["port"])
+            self.root.clipboard_clear()
+            self.root.clipboard_append(code)
+            self.status.set("Invite code copied. Friends can paste it into Server address.")
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showerror("Cannot copy invite", str(exc), parent=self.root)
 
     def host(self):
         values = self.values()
@@ -113,11 +190,18 @@ class Launcher:
                 raise ValueError
             self.save(values)
             args = [console_python(), str(ROOT / "server/server.py"), "--host", "0.0.0.0", "--port", str(port), "--db", str(ROOT / "server/dreamcore-multiplayer.sqlite3")]
-            subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0)
+            process = subprocess.Popen(args, cwd=ROOT, creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0)
             self.fields["host"].set("127.0.0.1")
-            self.status.set("Server window opened. Join using 127.0.0.1; friends need your reachable address and TCP port.")
+            self.status.set("Starting server…")
+            self.root.after(1000, lambda: self.host_status(process))
         except (ValueError, OSError) as exc:
             messagebox.showerror("Cannot start server", f"Check the port and try again. {exc}", parent=self.root)
+
+    def host_status(self, process):
+        if process.poll() is None:
+            self.status.set("Server is running. Join using 127.0.0.1; friends need a reachable address and TCP port.")
+        else:
+            self.status.set("Server stopped while starting. Check whether the port is already in use.")
 
 
 if __name__ == "__main__":

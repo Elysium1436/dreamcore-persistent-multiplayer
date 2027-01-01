@@ -1,13 +1,38 @@
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from launcher_ui import validate
+from launcher_ui import Launcher, invite_code, parse_endpoint, validate
 
 
 class LauncherValidationTests(unittest.TestCase):
+    def test_host_startup_status_reports_early_failure(self):
+        messages = []
+        ui = SimpleNamespace(status=SimpleNamespace(set=messages.append))
+        Launcher.host_status(ui, SimpleNamespace(poll=lambda: 1))
+        self.assertIn("stopped", messages[-1])
+        Launcher.host_status(ui, SimpleNamespace(poll=lambda: None))
+        self.assertIn("running", messages[-1])
+
+    def test_invites_round_trip_ipv4_dns_and_ipv6(self):
+        for host, port in (("192.168.1.5", 8787), ("example.org", 19000), ("2001:db8::1", 8787)):
+            with self.subTest(host=host):
+                code = invite_code(host, port)
+                self.assertEqual(parse_endpoint(code, 1), (host, port))
+        self.assertEqual(parse_endpoint("example.org:9000", 8787), ("example.org", 9000))
+        self.assertEqual(parse_endpoint("2001:db8::1", 8787), ("2001:db8::1", 8787))
+        self.assertEqual(parse_endpoint("[2001:db8::1]:9000", 8787), ("2001:db8::1", 9000))
+
+    def test_rejects_malformed_and_unsafe_invites(self):
+        for address in ("", "https://example.org:8787", "dreamcoremp://user@example.org:8787",
+                        "dreamcoremp://example.org:8787/extra", "example.org:0", "example.org:65536",
+                        'host" extra', "example.org\nother", "example.org:abc"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                parse_endpoint(address, 8787)
+
     def test_join_values_and_missing_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
