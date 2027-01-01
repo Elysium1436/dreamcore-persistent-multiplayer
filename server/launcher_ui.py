@@ -77,7 +77,7 @@ class Launcher:
         ttk.Button(buttons, text="Join server", command=self.join).pack(side="left")
         ttk.Button(buttons, text="Host server on this PC", command=self.host).pack(side="left", padx=(10, 0))
         tk.Label(top, textvariable=self.status, fg="#cce1df", bg="#17282d", font=("Segoe UI", 9), wraplength=530, justify="left").pack(anchor="w", pady=(16, 0))
-        tk.Label(top, text="In game: F5 chat  ·  F4 stages", fg="#a9c8c7", bg="#17282d", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 0))
+        tk.Label(top, text="In game: F5 chat  ·  F4 stages  ·  F3 avatars", fg="#a9c8c7", bg="#17282d", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 0))
 
     def browse(self):
         folder = filedialog.askdirectory(title="Select your Dreamcore installation")

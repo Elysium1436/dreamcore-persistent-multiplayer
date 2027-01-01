@@ -33,6 +33,8 @@ Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\chat_ui.lua')
 Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\stage_map.lua') -Destination (Join-Path $modDir 'stage_map.lua') -Force
 Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\stage_ui.lua') -Destination (Join-Path $modDir 'stage_ui.lua') -Force
 Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\avatar_animation.lua') -Destination (Join-Path $modDir 'avatar_animation.lua') -Force
+Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\avatar_registry.lua') -Destination (Join-Path $modDir 'avatar_registry.lua') -Force
+Copy-Item -LiteralPath (Join-Path $root 'mod\DreamcorePersistentMP\avatar_ui.lua') -Destination (Join-Path $modDir 'avatar_ui.lua') -Force
 $modsTxt = Join-Path $ue4ssDir 'Mods\mods.txt'
 if (-not (Test-Path -LiteralPath $modsTxt)) {
     New-Item -ItemType File -Path $modsTxt -Force | Out-Null

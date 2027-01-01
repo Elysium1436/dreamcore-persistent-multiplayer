@@ -11,6 +11,20 @@ from bridge import Bridge
 
 
 class BridgeTests(unittest.TestCase):
+    def test_avatar_selection_round_trip(self):
+        async def exercise(directory):
+            bridge = Bridge(Namespace(directory=str(directory), identity_directory=None))
+            sent = []
+            async def capture(packet):
+                sent.append(packet)
+            bridge.send_json = capture
+            await bridge.forward(["avatar", "local_humanoid_1"])
+            self.assertEqual(sent, [{"type": "avatar_select", "avatar_id": "local_humanoid_1"}])
+            await bridge.route({"type": "avatar_changed", "avatar_id": "local_humanoid_1"})
+            self.assertEqual(bridge.inbox.read_text(), "avatar_changed\tlocal_humanoid_1\n")
+        with tempfile.TemporaryDirectory() as temp:
+            asyncio.run(exercise(Path(temp)))
+
     def test_old_outbox_commands_are_not_replayed_and_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

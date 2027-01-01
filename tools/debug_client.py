@@ -15,6 +15,8 @@ COMMANDS = {
     "travel": 1, "teleport": 4, "move": 3, "test_speed": 1,
     "chat_open": 0, "chat_close": 0, "chat_send": 1,
     "stage_open": 0, "stage_choose": 1, "inspect_movement": 0,
+    "inspect_materials": 0, "test_material": 1, "inspect_skeleton": 0,
+    "avatar_select": 1, "avatar_open": 0, "avatar_choose": 1,
 }
 
 

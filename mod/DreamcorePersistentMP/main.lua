@@ -17,8 +17,11 @@ local lastSampleTime = nil
 local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
 local avatarAnimation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_animation.lua")
+local avatarRegistry = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_registry.lua")
 local chat = nil
 local stagePicker = nil
+local avatarPicker = nil
+local currentAvatar = "dreamcore_default"
 local worldCandidate, worldTicks = nil, 0
 local inboxPending = ""
 local testControlEnabled = os.getenv("DREAMCORE_TEST_CONTROL") == "1"
@@ -117,6 +120,7 @@ local function openStage(stage)
         return
     end
     if chat then pcall(chat.reset) end
+    if avatarPicker then pcall(avatarPicker.reset) end
     clearPuppets()
     currentStage = nil
     worldCandidate, worldTicks = nil, 0
@@ -227,7 +231,7 @@ local function configureSkeletalProxy(proxy)
                 pcall(function() component:SetOnlyOwnerSee(false) end)
                 pcall(function() component:MarkRenderStateDirty() end)
                 pcall(function() component:RecreateRenderState_Concurrent() end)
-                return component
+                return component, asset
             end
         end
     end
@@ -256,6 +260,22 @@ local function forcePuppetComponentsVisible(puppet)
                     end)
                 end
             end
+        end
+    end
+end
+
+local function applyAvatar(record, avatar)
+    if not record.component or not record.component:IsValid() then return end
+    local asset, reason = avatarRegistry.resolve(avatar, record.defaultMesh)
+    if asset and asset:IsValid() then
+        local ok, err = pcall(function() record.component:SetSkeletalMeshAsset(asset) end)
+        if ok then
+            -- Switching a skeletal mesh invalidates the animation player state.
+            record.animation = avatarAnimation.create(record.component)
+            record.avatar = avatar
+            debugEvent("avatar", record.name, avatar, reason or "loaded")
+        else
+            debugEvent("avatar_error", record.name, avatar, err)
         end
     end
 end
@@ -294,7 +314,7 @@ local function ensurePuppet(id, player)
         end
     end)
     forcePuppetComponentsVisible(puppet)
-    local skeletalComponent = configureSkeletalProxy(puppet)
+    local skeletalComponent, defaultMesh = configureSkeletalProxy(puppet)
     local alignment = {x=0, y=0, z=0, yaw=0}
     pcall(function()
         local source = localPawn().Mesh
@@ -302,8 +322,9 @@ local function ensurePuppet(id, player)
         alignment = {x=loc.X, y=loc.Y, z=loc.Z, yaw=rot.Yaw}
     end)
     print(string.format("[DreamcorePersistentMP] proxy alignment %.1f %.1f %.1f yaw %.1f\n", alignment.x, alignment.y, alignment.z, alignment.yaw))
-    local record = {actor = puppet, name = player.name, avatar = player.avatar, alignment = alignment, component = skeletalComponent,
+    local record = {actor = puppet, name = player.name, avatar = nil, alignment = alignment, component = skeletalComponent, defaultMesh = defaultMesh,
         animation = skeletalComponent and avatarAnimation.create(skeletalComponent) or nil}
+    applyAvatar(record, player.avatar)
     remotePlayers[id] = record
     status("Remote player joined this stage: " .. player.name)
     return record
@@ -368,6 +389,7 @@ local function handlePlayer(parts)
         return
     end
     record.target = player
+    if record.avatar ~= player.avatar then applyAvatar(record, player.avatar) end
     if visualTestMode then
         local controller = UEHelpers.GetPlayerController()
         local camera = controller and controller.PlayerCameraManager
@@ -384,7 +406,6 @@ local function handlePlayer(parts)
         end
     end
     record.name = player.name
-    record.avatar = player.avatar
     finishSnapshot()
 end
 
@@ -392,6 +413,7 @@ local function handleInbox(parts)
     local kind = parts[1]
     if kind == "welcome" then
         playerId = parts[2]
+        currentAvatar = parts[5] or "dreamcore_default"
         if chat then pcall(chat.setStatus, "Connected · global chat across every stage") end
         status("Connected as " .. (parts[4] or "Explorer") .. " [" .. tostring(playerId) .. "]")
     elseif kind == "connection" then
@@ -417,6 +439,10 @@ local function handleInbox(parts)
         if rosterSeen >= rosterExpected and chat then pcall(chat.setRoster, rosterEntries) end
     elseif kind == "stage_changed" then
         -- Presence is derived from the actual world, not server acknowledgements.
+    elseif kind == "avatar_changed" then
+        currentAvatar = parts[2] or currentAvatar
+        status("Avatar selected: " .. (parts[2] or ""))
+        debugEvent("avatar_selected", parts[2])
     elseif kind == "error" then
         status("Server error: " .. (parts[2] or "unknown"))
     end
@@ -534,6 +560,39 @@ RegisterConsoleCommandHandler("mp_roster", function()
     return true
 end)
 
+local function selectAvatar(id)
+    if not id then return false end
+    local ok, source = pcall(function() return localPawn().Mesh:GetSkeletalMeshAsset() end)
+    local available, reason = avatarRegistry.available(id, ok and source or nil)
+    if not available then
+        status("Avatar unavailable: " .. tostring(reason))
+        debugEvent("avatar_unavailable", id, reason)
+        return false
+    end
+    appendLine("avatar", id)
+    return true
+end
+
+do
+    local ok, factory = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_ui.lua")
+    if ok then
+        local made, panel = pcall(factory, UEHelpers, avatarRegistry, selectAvatar)
+        if made then avatarPicker = panel else print("[DreamcorePersistentMP] avatar picker initialization failed: " .. tostring(panel) .. "\n") end
+    else
+        print("[DreamcorePersistentMP] avatar picker unavailable: " .. tostring(factory) .. "\n")
+    end
+end
+
+RegisterConsoleCommandHandler("mp_avatars", function()
+    status("Avatar slots: " .. table.concat(avatarRegistry.ids(), ", "))
+    return true
+end)
+
+RegisterConsoleCommandHandler("mp_avatar", function(_, parameters)
+    selectAvatar(parameters and parameters[1])
+    return true
+end)
+
 RegisterConsoleCommandHandler("mp_visual_test", function()
     visualTestMode = not visualTestMode
     status("Visual test mode " .. (visualTestMode and "on" or "off"))
@@ -544,6 +603,7 @@ RegisterKeyBind(Key.F5, {}, function()
     ExecuteInGameThread(function()
         if chat and currentStage then
             if stagePicker then pcall(stagePicker.close) end
+            if avatarPicker then pcall(avatarPicker.close) end
             local ok, err = pcall(chat.toggle)
             if not ok then status("Could not open chat: " .. tostring(err)) end
         end
@@ -553,14 +613,28 @@ RegisterKeyBind(Key.F4, {}, function()
     ExecuteInGameThread(function()
         if stagePicker and currentStage then
             if chat then pcall(chat.close) end
+            if avatarPicker then pcall(avatarPicker.close) end
             local ok, err = pcall(stagePicker.toggle, currentStage)
             if not ok then status("Could not open stage picker: " .. tostring(err)) end
         end
     end)
 end)
+RegisterKeyBind(Key.F3, {}, function()
+    ExecuteInGameThread(function()
+        if avatarPicker and currentStage then
+            if chat then pcall(chat.close) end
+            if stagePicker then pcall(stagePicker.close) end
+            local ok, err = pcall(avatarPicker.toggle, currentAvatar)
+            if not ok then status("Could not open avatars: " .. tostring(err)) end
+        end
+    end)
+end)
 for number, key in ipairs({Key.ONE, Key.TWO, Key.THREE, Key.FOUR, Key.FIVE}) do
     RegisterKeyBind(key, {}, function()
-        ExecuteInGameThread(function() if stagePicker then pcall(stagePicker.choose, number) end end)
+        ExecuteInGameThread(function()
+            if avatarPicker and avatarPicker.isOpen() then pcall(avatarPicker.choose, number)
+            elseif stagePicker then pcall(stagePicker.choose, number) end
+        end)
     end)
 end
 RegisterKeyBind(Key.RETURN, {}, function()
@@ -586,7 +660,11 @@ local function pollTestControl()
     for line in complete:gmatch("[^\r\n]+") do
         local args = split(line)
         print("[DreamcorePersistentMP] test control: " .. tostring(args[1]) .. "\n")
-        if args[1] == "chat_open" and chat then ExecuteInGameThread(function() pcall(chat.toggle) end)
+        if args[1] == "chat_open" and chat then ExecuteInGameThread(function()
+            if stagePicker then pcall(stagePicker.close) end
+            if avatarPicker then pcall(avatarPicker.close) end
+            pcall(chat.toggle)
+        end)
         elseif args[1] == "chat_send" and chat then
             local text = args[2] or ""
             ExecuteInGameThread(function()
@@ -597,8 +675,18 @@ local function pollTestControl()
         elseif args[1] == "stage_open" and stagePicker then
             ExecuteInGameThread(function()
                 if chat then pcall(chat.close) end
+                if avatarPicker then pcall(avatarPicker.close) end
                 pcall(stagePicker.toggle, currentStage)
             end)
+        elseif args[1] == "avatar_open" and avatarPicker then
+            ExecuteInGameThread(function()
+                if chat then pcall(chat.close) end
+                if stagePicker then pcall(stagePicker.close) end
+                pcall(avatarPicker.toggle, currentAvatar)
+            end)
+        elseif args[1] == "avatar_choose" and avatarPicker then
+            local number = tonumber(args[2])
+            ExecuteInGameThread(function() pcall(avatarPicker.choose, number) end)
         elseif args[1] == "stage_choose" and stagePicker then
             local number = tonumber(args[2])
             ExecuteInGameThread(function() pcall(stagePicker.choose, number) end)
@@ -626,6 +714,57 @@ local function pollTestControl()
                 print("[DreamcorePersistentMP] test speed " .. tostring(value) .. ": " .. tostring(ok and "set" or err) .. "\n")
                 debugEvent("test_speed", value, ok and "set" or tostring(err))
             end
+        elseif args[1] == "inspect_materials" or args[1] == "test_material" then
+            local materialName = args[2]
+            local assets = {
+                manny_01 = "/Game/Maniqui/Characters/Mannequins/Materials/Instances/Manny/MI_Manny_01.MI_Manny_01",
+                manny_02 = "/Game/Maniqui/Characters/Mannequins/Materials/Instances/Manny/MI_Manny_02.MI_Manny_02",
+            }
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local component = record.component
+                    if not component or not component:IsValid() then return end
+                    local count = component:GetNumMaterials()
+                    record.testOriginalMaterials = record.testOriginalMaterials or {}
+                    for index = 0, count - 1 do
+                        local original = component:GetMaterial(index)
+                        if not record.testOriginalMaterials[index] then record.testOriginalMaterials[index] = original end
+                        debugEvent("material", id, index, original and original:GetFullName() or "none")
+                        if args[1] == "test_material" then
+                            local replacement = materialName == "restore" and record.testOriginalMaterials[index]
+                                or (assets[materialName] and LoadAsset(assets[materialName]))
+                            if replacement and replacement:IsValid() then
+                                component:SetMaterial(index, replacement)
+                                debugEvent("material_set", id, index, materialName)
+                            else
+                                debugEvent("material_unavailable", id, index, materialName)
+                            end
+                        end
+                    end
+                end)
+                if not ok then debugEvent("material_error", id, err) end
+            end
+        elseif args[1] == "inspect_skeleton" then
+            local pawn = localPawn()
+            local ok, err = pcall(function()
+                local asset = pawn.Mesh:GetSkeletalMeshAsset()
+                debugEvent("mesh_asset", asset:GetFullName())
+                local byProperty, skeleton = pcall(function() return asset.Skeleton end)
+                if byProperty and skeleton and skeleton:IsValid() then
+                    debugEvent("skeleton_property", skeleton:GetFullName())
+                else
+                    debugEvent("skeleton_property_unavailable", tostring(skeleton))
+                end
+                local byMethod, result = pcall(function() return asset:GetSkeleton() end)
+                if byMethod and result and result:IsValid() then
+                    debugEvent("skeleton_method", result:GetFullName())
+                else
+                    debugEvent("skeleton_method_unavailable", tostring(result))
+                end
+            end)
+            if not ok then debugEvent("skeleton_error", err) end
+        elseif args[1] == "avatar_select" then
+            selectAvatar(args[2])
         elseif args[1] == "inspect_movement" then
             local pawn = localPawn()
             if pawn then

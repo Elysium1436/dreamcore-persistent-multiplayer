@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -42,6 +43,12 @@ def now() -> float:
 def clean_text(value: Any, limit: int) -> str:
     text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
     return text[:limit]
+
+
+def valid_avatar(value: Any) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9_][a-z0-9_-]{0,47}", value):
+        return None
+    return value
 
 
 def token_hash(token: str) -> str:
@@ -203,7 +210,7 @@ class DreamcoreServer:
 
     async def login(self, client: Client, hello: dict[str, Any]) -> bool:
         name = clean_text(hello.get("name"), 24) or "Explorer"
-        avatar = clean_text(hello.get("avatar_id"), 48) or "dreamcore_default"
+        avatar = valid_avatar(hello.get("avatar_id")) or "dreamcore_default"
         resume = clean_text(hello.get("resume_token"), 256)
         row = self.store.player_by_resume(resume) if resume else None
         if row and row["banned"]:
@@ -212,7 +219,9 @@ class DreamcoreServer:
         if row:
             client.player_id = row["player_id"]
             client.resume_token = resume
-            self.store.update_player(client.player_id, name=name, avatar_id=avatar, online=1)
+            # The server owns the selected avatar once the profile exists.
+            # A launcher's default must not erase the previous selection.
+            self.store.update_player(client.player_id, name=name, online=1)
         else:
             client.player_id, client.resume_token = self.store.create_player(name, avatar)
         assert client.player_id and client.resume_token
@@ -256,6 +265,14 @@ class DreamcoreServer:
             await self.stage_enter(client, message)
         elif kind == "roster":
             await self.send_roster(client)
+        elif kind == "avatar_select":
+            avatar = valid_avatar(message.get("avatar_id"))
+            if not avatar:
+                await client.send({"type": "error", "code": "invalid_avatar"})
+            else:
+                self.store.update_player(client.player_id, avatar_id=avatar)
+                await client.send({"type": "avatar_changed", "avatar_id": avatar})
+                await self.broadcast_roster()
         elif kind == "moderate":
             await self.moderate(client, message)
         else:

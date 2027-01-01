@@ -102,6 +102,25 @@ class StageServerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             reopened.db.close()
 
+    async def test_avatar_choice_is_broadcast_and_survives_travel_and_resume(self):
+        alice, aw = await self.connect("Alice")
+        bob, _ = await self.connect("Bob")
+        await alice.send({"type": "avatar_select", "avatar_id": "local_humanoid_1"})
+        self.assertEqual("local_humanoid_1", (await alice.read("avatar_changed"))["avatar_id"])
+        await alice.send({"type": "stage_enter", "stage_id": "dreampools"})
+        await alice.read("stage_changed")
+        await bob.send({"type": "stage_enter", "stage_id": "dreampools"})
+        await bob.read("stage_changed")
+        await self.server.broadcast_snapshots()
+        snapshot = await bob.read("snapshot", lambda p: len(p["players"]) == 2)
+        alice_state = next(p for p in snapshot["players"] if p["player_id"] == aw["player_id"])
+        self.assertEqual("local_humanoid_1", alice_state["avatar_id"])
+        resumed, welcome = await self.connect("Alice", aw["resume_token"])
+        self.assertEqual("local_humanoid_1", welcome["avatar_id"])
+        await resumed.send({"type": "avatar_select", "avatar_id": "../bad"})
+        self.assertEqual("invalid_avatar", (await resumed.read("error"))["code"])
+        self.assertEqual("local_humanoid_1", self.store.player(aw["player_id"])["avatar_id"])
+
     async def test_long_stage_ids_do_not_merge_and_confirmation_is_normalized(self):
         alice, aw = await self.connect("Alice")
         bob, bw = await self.connect("Bob")

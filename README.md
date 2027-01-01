@@ -50,15 +50,16 @@ For controlled development and integration testing, see [debugging.md](docs/debu
 
 - `F5`: open or close global chat; type a message and press Enter to send.
 - `F4`: open or close the stage picker; press a number to travel independently.
+- `F3`: open or close the avatar picker; press a number to select a locally available slot.
 - `F6`: enter `dreampools`
 - `F7`: open the game's main menu (not a verified walkable hub)
 - `mp_stage <stage>`: request a known stage ID
 - `mp_chat <message>`: global text chat
 - `mp_roster`: print the online roster
 
-Players are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The current model is `dreamcore_default`; a future Nophenia slot must load from the player's own local installation or a separately licensed package.
+Players are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The only included model is `dreamcore_default`. Experimental locally installed compatible models can be registered as described in [avatars.md](docs/avatars.md); a future Nophenia slot requires a separate local conversion.
 
 ## Status
 
-This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. Controlled game-side movement input caused remote walk animations in both clients. A separate test raised one client's movement speed and confirmed the run state and moving run-animation bones on the other client; both tests returned to idle. Manual keyboard movement and the game's sprint control, additional models, and internet hosting still need end-to-end verification.
+This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. Controlled game-side movement input caused remote walk animations in both clients. A separate test raised one client's movement speed and confirmed the run state and moving run-animation bones on the other client; both tests returned to idle. The avatar picker and retained selection were tested with a second ID pointing to the same mannequin, not a different model. Manual keyboard movement and the game's sprint control, additional models, and internet hosting still need end-to-end verification.
 

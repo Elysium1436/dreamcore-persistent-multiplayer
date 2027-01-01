@@ -136,6 +136,8 @@ class Bridge:
             self.emit("chat", packet.get("player_id", ""), packet.get("name", ""), packet.get("stage_id", ""), packet.get("text", ""))
         elif kind == "stage_changed":
             self.emit("stage_changed", packet.get("stage_id", ""))
+        elif kind == "avatar_changed":
+            self.emit("avatar_changed", packet.get("avatar_id", ""))
         elif kind == "error":
             self.emit("error", packet.get("code", ""), packet.get("detail", ""))
 
@@ -178,6 +180,8 @@ class Bridge:
                 await self.send_json({"type": "stage_enter", "stage_id": parts[1]})
             elif kind == "roster":
                 await self.send_json({"type": "roster"})
+            elif kind == "avatar" and len(parts) >= 2:
+                await self.send_json({"type": "avatar_select", "avatar_id": parts[1]})
             elif kind == "ping":
                 await self.send_json({"type": "ping"})
         except (ValueError, TypeError) as exc:
