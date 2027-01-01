@@ -13,6 +13,18 @@ python tools\debug_client.py '<session-directory>' send travel dreampools --time
 python tools\debug_client.py '<session-directory>' send move 0 1 120
 ```
 
+To exercise the game's actual W and left-Shift bindings without changing the
+foreground window, use the exact PID printed at launch. This sends targeted
+window messages; it is an automated keyboard-event test, not manual play.
+
+```powershell
+powershell -File tools\hold_test_keys.ps1 -ProcessId <game-pid> -Sprint -DurationMs 1200
+```
+
+For a frame from another test client, add `-CaptureProcessId <observer-pid>`
+and `-CapturePath <absolute-png-path>`. Capture uses the specified window and
+fails instead of falling back to the desktop. Keys are released on exit.
+
 Available commands and their arguments are shown by
 `python tools\debug_client.py <session-directory> send --help`. `test_speed`
 temporarily changes that test client's movement speed and is useful for
@@ -28,3 +40,7 @@ travel completed. If acknowledgement times out, the command may still be
 queued and run later; check the session before sending it again. Session
 directories and their network logs are local runtime data and should not be
 published.
+
+`send trace_puppets 120` records a bounded sample of interpolated puppet
+positions alongside their current network targets in `debug-events.tsv`.
+Use this to compare update cadence and lag while the other client moves.

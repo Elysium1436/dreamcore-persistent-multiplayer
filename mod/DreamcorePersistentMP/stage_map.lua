@@ -1,6 +1,6 @@
 -- Package names are from this installation's IoStore directory index.
 -- Presence must follow the *loaded world*, not a requested destination.
--- Dreampools and Eternal Suburbia are verified in-game; the other gameplay packages have not been load-tested.
+-- All five gameplay worlds were observed loading; full playability is still unverified.
 local M = {}
 
 M.stages = {

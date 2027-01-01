@@ -18,6 +18,7 @@ local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
 local avatarAnimation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_animation.lua")
 local avatarRegistry = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_registry.lua")
+local interpolation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/interpolation.lua")
 local chat = nil
 local stagePicker = nil
 local avatarPicker = nil
@@ -28,7 +29,9 @@ local testControlEnabled = os.getenv("DREAMCORE_TEST_CONTROL") == "1"
 local testControlOffset = 0
 local testControlPending = ""
 local testMove = nil
+local tracePuppetFrames = 0
 local rosterExpected, rosterSeen, rosterEntries = 0, 0, {}
+local lastPuppetTickTime = nil
 
 local function safe(value)
     return tostring(value or ""):gsub("[\t\r\n]", " ")
@@ -105,6 +108,7 @@ local function localPawn()
 end
 
 local function clearPuppets()
+    lastPuppetTickTime = nil
     for id, record in pairs(remotePlayers) do
         if record.actor and record.actor:IsValid() then
             pcall(function() record.actor:K2_DestroyActor() end)
@@ -467,7 +471,12 @@ end
 
 local function tickPuppets()
     if not currentStage then return end
-    local now = os.clock()
+    local now
+    pcall(function() now = UEHelpers.GetGameplayStatics():GetTimeSeconds(world()) end)
+    local elapsed = now and lastPuppetTickTime and now - lastPuppetTickTime or 0.016
+    if elapsed <= 0 then elapsed = 0.016 end
+    lastPuppetTickTime = now
+    local alpha = interpolation.alpha(elapsed)
     for id, record in pairs(remotePlayers) do
         local actor = record.actor
         local target = record.target
@@ -475,16 +484,16 @@ local function tickPuppets()
             local current = actor:K2_GetActorLocation()
             local alignment = record.alignment
             if record.smoothYaw == nil then record.smoothYaw = target.yaw end
-            local deltaYaw = (target.yaw - record.smoothYaw + 180) % 360 - 180
-            record.smoothYaw = record.smoothYaw + deltaYaw * 0.2
+            record.smoothYaw = interpolation.yaw(record.smoothYaw, target.yaw, alpha)
             local angle = record.smoothYaw * 0.01745329252
             local tx = target.x + math.cos(angle) * alignment.x - math.sin(angle) * alignment.y
             local ty = target.y + math.sin(angle) * alignment.x + math.cos(angle) * alignment.y
             local tz = target.z + alignment.z
-            local x = current.X + (tx - current.X) * 0.2
-            local y = current.Y + (ty - current.Y) * 0.2
-            local z = current.Z + (tz - current.Z) * 0.2
-            setPuppetTransform(actor, x, y, z, record.smoothYaw + alignment.yaw)
+            local position = interpolation.position({x=current.X,y=current.Y,z=current.Z}, {x=tx,y=ty,z=tz}, alpha)
+            setPuppetTransform(actor, position.x, position.y, position.z, record.smoothYaw + alignment.yaw)
+            if testControlEnabled and tracePuppetFrames > 0 then
+                debugEvent("pose", id, now or 0, position.x, position.y, position.z, tx, ty, tz)
+            end
             if record.animation then
                 local ok, err = record.animation.update(target.anim)
                 if not ok and not record.animationError then
@@ -506,9 +515,9 @@ local function tickPuppets()
                     end)
                 end
             end
-            record.lastUpdate = now
         end
     end
+    if tracePuppetFrames > 0 then tracePuppetFrames = tracePuppetFrames - 1 end
 end
 
 local function sendLocalState()
@@ -763,6 +772,48 @@ local function pollTestControl()
                 end
             end)
             if not ok then debugEvent("skeleton_error", err) end
+        elseif args[1] == "inspect_loaded_meshes" then
+            local ok, err = pcall(function()
+                local pawn = localPawn()
+                local reference = pawn.Mesh:GetSkeletalMeshAsset():GetSkeleton()
+                local meshes = FindAllOf("SkeletalMesh") or {}
+                local count = 0
+                for _, mesh in ipairs(meshes) do
+                    if mesh and mesh:IsValid() and count < 200 then
+                        local read, skeleton = pcall(function() return mesh:GetSkeleton() end)
+                        if read and skeleton and skeleton:IsValid() then
+                            local compatible = skeleton:GetAddress() == reference:GetAddress()
+                            debugEvent("loaded_mesh", mesh:GetFullName(), skeleton:GetFullName(), compatible and "same_skeleton" or "other_skeleton")
+                            count = count + 1
+                        end
+                    end
+                end
+                debugEvent("loaded_mesh_count", count, #meshes)
+            end)
+            if not ok then debugEvent("loaded_mesh_error", err) end
+        elseif args[1] == "inspect_asset" and args[2] and args[2]:match("^/Game/") then
+            local ok, err = pcall(function()
+                local asset = LoadAsset(args[2])
+                if not asset or not asset:IsValid() then debugEvent("asset_unavailable", args[2]); return end
+                local class = asset:GetClass()
+                debugEvent("asset", asset:GetFullName(), class and class:GetFullName() or "unknown")
+                local read, skeleton = pcall(function() return asset:GetSkeleton() end)
+                if read and skeleton and skeleton:IsValid() then debugEvent("asset_skeleton", args[2], skeleton:GetFullName()) end
+                local propRead, prop = pcall(function() return asset.Skeleton end)
+                if propRead and prop and prop:IsValid() then debugEvent("asset_skeleton_property", args[2], prop:GetFullName()) end
+            end)
+            if not ok then debugEvent("asset_error", args[2], err) end
+        elseif args[1] == "sample_movement" then
+            local ok, err = pcall(function()
+                local pawn = localPawn()
+                local velocity = pawn:GetVelocity()
+                local movement = pawn.CharacterMovement
+                debugEvent("movement", movement.MaxWalkSpeed, velocity.X, velocity.Y, velocity.Z)
+            end)
+            if not ok then debugEvent("movement_error", err) end
+        elseif args[1] == "trace_puppets" then
+            local frames = tonumber(args[2])
+            if frames and frames >= 1 and frames <= 300 then tracePuppetFrames = math.floor(frames) end
         elseif args[1] == "avatar_select" then
             selectAvatar(args[2])
         elseif args[1] == "inspect_movement" then
@@ -789,8 +840,11 @@ loopHandle = LoopInGameThreadWithDelay(100, function()
     observeStage()
     pollInbox()
     pollTestControl()
-    tickPuppets()
     sendLocalState()
+end)
+
+local puppetLoopHandle = LoopInGameThreadWithDelay(16, function()
+    tickPuppets()
 end)
 
 local testMoveLoopHandle
