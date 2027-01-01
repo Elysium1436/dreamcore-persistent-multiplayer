@@ -20,6 +20,12 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -GameDir 'D:\SteamLibrary
 
 The installer downloads the pinned UE4SS release from its official repository, verifies its SHA-256 hash, installs the Lua mod, and creates the reversible `DreamcoreClient.exe` hardlink used for client launches. It does not commit or download game assets into this repository.
 
+## Connect
+
+On Windows, double-click `Start Multiplayer.cmd`. Enter your name, profile and server address, then choose **Join server**. To host on this computer, choose **Host server on this PC** first, then join using `127.0.0.1`. Friends need a reachable address and the configured TCP port; the host may need to configure their network and firewall.
+
+For command-line use:
+
 ## Run a local server
 
 In one PowerShell window:
@@ -52,5 +58,5 @@ Players are visible only when their `stage_id` matches. Changing stages preserve
 
 ## Status
 
-This is an experimental prototype. Two local clients have exchanged messages in the in-game panel while one was in Dreampools and the other in Eternal Suburbia, and the stage picker moved a client between those maps without disconnecting. The player list and stage filtering updated during that test. A remote proxy also appeared at the other client's server-synchronized position, using a test teleport. Normal walking, orientation and animation still need end-to-end verification; the other picker destinations are experimental.
+This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. In a separate controlled test, game-side movement input caused remote walk animations in both clients and stopping returned the proxies to idle. Manual keyboard movement, sprinting, additional models, and internet hosting still need end-to-end verification.
 

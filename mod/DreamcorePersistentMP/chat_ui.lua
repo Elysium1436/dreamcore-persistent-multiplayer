@@ -2,7 +2,7 @@
 -- API: local chat = dofile(path)(UEHelpers, sendCallback)
 -- chat.toggle(), chat.submit(), chat.add(name, stage, text), chat.reset()
 return function(helpers, send)
-    local state = { messages = {}, players = {}, open = false }
+    local state = { messages = {}, players = {}, open = false, connection = 'Connecting…' }
     local find = StaticFindObject
     local construct = StaticConstructObject
     local C = {}
@@ -36,7 +36,7 @@ return function(helpers, send)
     local function reset()
         restoreInput()
         if valid(state.widget) then pcall(function() state.widget:RemoveFromParent() end) end
-        state.widget=nil; state.text=nil; state.input=nil; state.scroll=nil; state.playerText=nil; state.pc=nil; state.open=false
+        state.widget=nil; state.text=nil; state.input=nil; state.scroll=nil; state.playerText=nil; state.connectionText=nil; state.pc=nil; state.open=false
     end
     local function build()
         local pc=helpers.GetPlayerController()
@@ -59,7 +59,8 @@ return function(helpers, send)
         local white={R=0.87,G=0.95,B=0.95,A=1}
         local muted={R=0.56,G=0.71,B=0.72,A=1}
         slot(canvas,label(tree,'DREAMCORE  /  GLOBAL CHAT',19,white),52,207,480,30)
-        slot(canvas,label(tree,'Messages reach players in every stage',13,muted),52,238,480,23)
+        local connection=label(tree,state.connection,13,muted)
+        slot(canvas,connection,52,238,480,23)
         slot(canvas,label(tree,'ONLINE  /  STAGE',14,muted),568,207,185,25)
         local players=label(tree,'Waiting for players…',14,white)
         pcall(function() players:SetAutoWrapText(true) end)
@@ -73,7 +74,7 @@ return function(helpers, send)
         pcall(function() input:SetHintText(FText('Type a message and press Enter')) end)
         slot(canvas,input,52,488,500,40)
         widget:AddToViewport(200)
-        state.widget=widget; state.text=history; state.input=input; state.scroll=scroll; state.playerText=players; state.pc=pc
+        state.widget=widget; state.text=history; state.input=input; state.scroll=scroll; state.playerText=players; state.connectionText=connection; state.pc=pc
         return widget
     end
     local function refresh()
@@ -133,10 +134,14 @@ return function(helpers, send)
         state.players = players or {}
         pcall(refresh)
     end
+    local function setStatus(text)
+        state.connection = text
+        if valid(state.connectionText) then pcall(function() state.connectionText:SetText(FText(text)) end) end
+    end
     -- The game may travel without an mp_stage command. Never keep viewport
     -- widgets belonging to an unloading world or controller.
     if type(RegisterLoadMapPreHook) == 'function' then
         pcall(function() RegisterLoadMapPreHook(function() reset() end) end)
     end
-    return {toggle=toggle,close=close,isOpen=function() return state.open end,submit=submit,add=add,reset=reset,setRoster=setRoster,setDraft=setDraft,hasFocus=hasFocus}
+    return {toggle=toggle,close=close,isOpen=function() return state.open end,submit=submit,add=add,reset=reset,setRoster=setRoster,setStatus=setStatus,setDraft=setDraft,hasFocus=hasFocus}
 end

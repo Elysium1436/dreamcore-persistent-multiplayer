@@ -80,7 +80,7 @@ return function(helpers, catalog, requestTravel)
             place(canvas,row,64,225+(i-1)*48,540,36)
             rows[i]=row
         end
-        local note=label(tree,"Stage packages found in this installation. Destinations beyond Dreampools are experimental and may not load correctly.",12,muted)
+        local note=label(tree,"Dreampools and Eternal Suburbia have been tested. Other destinations are experimental and may not load correctly.",12,muted)
         pcall(function() note:SetAutoWrapText(true) end)
         place(canvas,note,52,486,560,65)
         widget:AddToViewport(201)

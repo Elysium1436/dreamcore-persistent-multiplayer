@@ -13,14 +13,18 @@ local remotePlayers = {}
 local snapshotSeen = {}
 local snapshotExpected = 0
 local lastLocation = nil
+local lastSampleTime = nil
 local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
+local avatarAnimation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_animation.lua")
 local chat = nil
 local stagePicker = nil
 local worldCandidate, worldTicks = nil, 0
 local inboxPending = ""
 local testControlEnabled = os.getenv("DREAMCORE_TEST_CONTROL") == "1"
 local testControlOffset = 0
+local testControlPending = ""
+local testMove = nil
 local rosterExpected, rosterSeen, rosterEntries = 0, 0, {}
 
 local function safe(value)
@@ -128,6 +132,7 @@ local function observeStage()
         clearPuppets()
         currentStage = entry.id
         lastLocation = nil
+        lastSampleTime = nil
         appendLine("stage", currentStage)
         status("Stage: " .. entry.label)
     end
@@ -201,11 +206,12 @@ local function configureSkeletalProxy(proxy)
                 pcall(function() component:Activate(true) end)
                 pcall(function() component:SetComponentTickEnabled(true) end)
                 pcall(function() component:SetVisibility(true, true) end)
-                pcall(function() component:SetHiddenInGame(false) end)
+                pcall(function() component:SetHiddenInGame(false, true) end)
                 pcall(function() component:SetOwnerNoSee(false) end)
                 pcall(function() component:SetOnlyOwnerSee(false) end)
                 pcall(function() component:MarkRenderStateDirty() end)
                 pcall(function() component:RecreateRenderState_Concurrent() end)
+                return component
             end
         end
     end
@@ -220,7 +226,7 @@ local function forcePuppetComponentsVisible(puppet)
                 local outer = component:GetOuter()
                 if outer and outer:IsValid() and outer:GetAddress() == ownerAddress then
                     pcall(function() component:SetVisibility(true, true) end)
-                    pcall(function() component:SetHiddenInGame(false) end)
+                    pcall(function() component:SetHiddenInGame(false, true) end)
                     pcall(function() component:SetOwnerNoSee(false) end)
                     pcall(function() component:SetOnlyOwnerSee(false) end)
                     pcall(function()
@@ -261,7 +267,7 @@ local function ensurePuppet(id, player)
     pcall(function()
         if puppet.Mesh and puppet.Mesh:IsValid() then
             puppet.Mesh:SetVisibility(true, true)
-            puppet.Mesh:SetHiddenInGame(false)
+            puppet.Mesh:SetHiddenInGame(false, true)
             puppet.Mesh:SetOwnerNoSee(false)
             puppet.Mesh:SetOnlyOwnerSee(false)
         end
@@ -272,8 +278,16 @@ local function ensurePuppet(id, player)
         end
     end)
     forcePuppetComponentsVisible(puppet)
-    configureSkeletalProxy(puppet)
-    local record = {actor = puppet, name = player.name, avatar = player.avatar}
+    local skeletalComponent = configureSkeletalProxy(puppet)
+    local alignment = {x=0, y=0, z=0, yaw=0}
+    pcall(function()
+        local source = localPawn().Mesh
+        local loc, rot = source.RelativeLocation, source.RelativeRotation
+        alignment = {x=loc.X, y=loc.Y, z=loc.Z, yaw=rot.Yaw}
+    end)
+    print(string.format("[DreamcorePersistentMP] proxy alignment %.1f %.1f %.1f yaw %.1f\n", alignment.x, alignment.y, alignment.z, alignment.yaw))
+    local record = {actor = puppet, name = player.name, avatar = player.avatar, alignment = alignment, component = skeletalComponent,
+        animation = skeletalComponent and avatarAnimation.create(skeletalComponent) or nil}
     remotePlayers[id] = record
     status("Remote player joined this stage: " .. player.name)
     return record
@@ -362,8 +376,10 @@ local function handleInbox(parts)
     local kind = parts[1]
     if kind == "welcome" then
         playerId = parts[2]
+        if chat then pcall(chat.setStatus, "Connected · global chat across every stage") end
         status("Connected as " .. (parts[4] or "Explorer") .. " [" .. tostring(playerId) .. "]")
     elseif kind == "connection" then
+        if chat then pcall(chat.setStatus, parts[2] == "connected" and "Connected · global chat across every stage" or "Disconnected · reconnecting…") end
         status(parts[2] == "connected" and "Persistent server connected" or "Server connection lost; reconnecting")
     elseif kind == "snapshot" then
         handleSnapshot(parts)
@@ -415,10 +431,37 @@ local function tickPuppets()
         local target = record.target
         if actor and actor:IsValid() and target then
             local current = actor:K2_GetActorLocation()
-            local x = current.X + (target.x - current.X) * 0.2
-            local y = current.Y + (target.y - current.Y) * 0.2
-            local z = current.Z + (target.z - current.Z) * 0.2
-            setPuppetTransform(actor, x, y, z, target.yaw)
+            local alignment = record.alignment
+            if record.smoothYaw == nil then record.smoothYaw = target.yaw end
+            local deltaYaw = (target.yaw - record.smoothYaw + 180) % 360 - 180
+            record.smoothYaw = record.smoothYaw + deltaYaw * 0.2
+            local angle = record.smoothYaw * 0.01745329252
+            local tx = target.x + math.cos(angle) * alignment.x - math.sin(angle) * alignment.y
+            local ty = target.y + math.sin(angle) * alignment.x + math.cos(angle) * alignment.y
+            local tz = target.z + alignment.z
+            local x = current.X + (tx - current.X) * 0.2
+            local y = current.Y + (ty - current.Y) * 0.2
+            local z = current.Z + (tz - current.Z) * 0.2
+            setPuppetTransform(actor, x, y, z, record.smoothYaw + alignment.yaw)
+            if record.animation then
+                local ok, err = record.animation.update(target.anim)
+                if not ok and not record.animationError then
+                    record.animationError = true
+                    print("[DreamcorePersistentMP] animation unavailable: " .. tostring(err) .. "\n")
+                end
+                if testControlEnabled and ok and record.reportedAnim ~= target.anim then
+                    record.reportedAnim, record.footSamples = target.anim, 0
+                    print("[DreamcorePersistentMP] network animation " .. record.name .. ": " .. target.anim .. "\n")
+                end
+                if testControlEnabled and target.anim == "walk" and (record.footSamples or 0) < 12 then
+                    record.footSamples = (record.footSamples or 0) + 1
+                    pcall(function()
+                        local foot = record.component:GetSocketLocation(FName("foot_l"))
+                        local body = actor:K2_GetActorLocation()
+                        print(string.format("[DreamcorePersistentMP] network foot %s relative-z %.2f\n", record.name, foot.Z - body.Z))
+                    end)
+                end
+            end
             record.lastUpdate = now
         end
     end
@@ -431,15 +474,28 @@ local function sendLocalState()
     end
     local location = pawn:K2_GetActorLocation()
     local rotation = pawn:K2_GetActorRotation()
-    local anim = "idle"
+    local anim, speed = "idle", 0
+    local velocityOk, velocity = pcall(function() return pawn:GetVelocity() end)
+    if velocityOk and velocity then
+        speed = math.sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y)
+    end
+    local sampleTime
+    pcall(function() sampleTime = UEHelpers.GetGameplayStatics():GetTimeSeconds(world()) end)
     if lastLocation then
         local dx = location.X - lastLocation.X
         local dy = location.Y - lastLocation.Y
-        if (dx * dx + dy * dy) > 1 then
-            anim = "walk"
+        local distance = math.sqrt(dx * dx + dy * dy)
+        if distance > 1 and distance < 250 then
+            local elapsed = sampleTime and lastSampleTime and sampleTime - lastSampleTime or 0.1
+            if elapsed > 0.025 and elapsed < 2 then
+                speed = math.max(speed, distance / elapsed)
+            end
         end
     end
-    lastLocation = location
+    if speed >= 350 then anim = "run" elseif speed >= 10 then anim = "walk" end
+    -- Copy values: UE wrappers can refer to mutable engine memory.
+    lastLocation = {X=location.X, Y=location.Y, Z=location.Z}
+    lastSampleTime = sampleTime
     appendLine("state", currentStage, location.X, location.Y, location.Z, rotation.Yaw or 0, anim)
 end
 
@@ -500,13 +556,16 @@ RegisterKeyBind(Key.F8, {}, function() appendLine("roster") end)
 -- Explicitly opt-in automation used for repeatable in-game integration tests.
 local function pollTestControl()
     if not testControlEnabled or not currentStage then return end
-    local file = io.open(bridgeDir .. "\\test-control.tsv", "r")
+    local file = io.open(bridgeDir .. "\\test-control.tsv", "rb")
     if not file then return end
     file:seek("set", testControlOffset)
-    while true do
-        local before = file:seek()
-        local line = file:read("*l")
-        if not line then break end
+    local chunk = testControlPending .. (file:read("*a") or "")
+    testControlOffset = file:seek() or testControlOffset
+    file:close()
+    local complete, pending = chunk:match("^(.*\n)([^\n]*)$")
+    if not complete then testControlPending = chunk; return end
+    testControlPending = pending
+    for line in complete:gmatch("[^\r\n]+") do
         local args = split(line)
         print("[DreamcorePersistentMP] test control: " .. tostring(args[1]) .. "\n")
         if args[1] == "chat_open" and chat then ExecuteInGameThread(function() pcall(chat.toggle) end)
@@ -529,12 +588,34 @@ local function pollTestControl()
         elseif args[1] == "teleport" then
             local pawn = localPawn()
             local x, y, z, yaw = tonumber(args[2]), tonumber(args[3]), tonumber(args[4]), tonumber(args[5])
-            if pawn and x and y and z and yaw then setPuppetTransform(pawn, x, y, z, yaw) end
+            if pawn and x and y and z and yaw then
+                setPuppetTransform(pawn, x, y, z, yaw)
+                local controller = UEHelpers.GetPlayerController()
+                if controller and controller:IsValid() then
+                    pcall(function() controller:SetControlRotation({Pitch=0, Yaw=yaw, Roll=0}) end)
+                end
+            end
+        elseif args[1] == "move" then
+            local x, y, frames = tonumber(args[2]), tonumber(args[3]), tonumber(args[4])
+            if x and y and frames and frames > 0 and frames <= 600 then
+                testMove = {x=x, y=y, frames=frames}
+            end
+        elseif args[1] == "inspect_movement" then
+            local pawn = localPawn()
+            if pawn then
+                pcall(function()
+                    pawn:GetClass():ForEachFunction(function(fn)
+                        local name = fn:GetFName():ToString()
+                        local lower = name:lower()
+                        if lower:find("run", 1, true) or lower:find("sprint", 1, true) then
+                            print("[DreamcorePersistentMP] movement function " .. name .. "\n")
+                        end
+                    end)
+                end)
+            end
         end
         print("[DreamcorePersistentMP] test control completed: " .. tostring(args[1]) .. "\n")
-        testControlOffset = file:seek() or before
     end
-    file:close()
 end
 
 local loopHandle
@@ -545,6 +626,17 @@ loopHandle = LoopInGameThreadWithDelay(100, function()
     tickPuppets()
     sendLocalState()
 end)
+
+local testMoveLoopHandle
+if testControlEnabled then
+    testMoveLoopHandle = LoopInGameThreadWithDelay(16, function()
+        if not testMove or not currentStage then return end
+        local pawn = localPawn()
+        if pawn then pcall(function() pawn:AddMovementInput({X=testMove.x,Y=testMove.y,Z=0}, 1, false) end) end
+        testMove.frames = testMove.frames - 1
+        if testMove.frames <= 0 then testMove = nil end
+    end)
+end
 
 if type(RegisterLoadMapPreHook) == "function" then
     pcall(function()

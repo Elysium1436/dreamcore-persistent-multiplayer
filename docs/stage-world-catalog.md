@@ -1,6 +1,6 @@
 # Stage catalog integration notes
 
-`mod/DreamcorePersistentMP/stage_map.lua` maps top-level Unreal world packages to stable multiplayer stage IDs. The paths were checked against the installed Dreamcore IoStore directory index. Dreampools and Eternal Suburbia were observed loading during a local two-client test; the other gameplay maps have not yet been verified. MainMenuMap is a menu, not a verified walkable social hub. Game updates can change these paths.
+`mod/DreamcorePersistentMP/stage_map.lua` maps top-level Unreal world packages to stable multiplayer stage IDs. The paths were checked against the installed Dreamcore IoStore directory index. All five listed gameplay worlds were observed loading during local two-client tests, but their complete playability and save behavior have not been verified. MainMenuMap is a menu, not a verified walkable social hub. Game updates can change these paths.
 
 Client integration:
 
