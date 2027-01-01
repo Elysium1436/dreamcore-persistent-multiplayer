@@ -37,7 +37,13 @@ $modsTxt = Join-Path $ue4ssDir 'Mods\mods.txt'
 if (-not (Test-Path -LiteralPath $modsTxt)) {
     New-Item -ItemType File -Path $modsTxt -Force | Out-Null
 }
-if (-not (Select-String -LiteralPath $modsTxt -Pattern '^DreamcorePersistentMP\s*:' -Quiet)) {
+$entries = @(Get-Content -LiteralPath $modsTxt)
+if ($entries -match '^\s*DreamcorePersistentMP\s*:') {
+    $entries = @($entries | ForEach-Object {
+        if ($_ -match '^\s*DreamcorePersistentMP\s*:') { 'DreamcorePersistentMP : 1' } else { $_ }
+    })
+    [System.IO.File]::WriteAllLines($modsTxt, [string[]]$entries, [System.Text.UTF8Encoding]::new($false))
+} else {
     Add-Content -LiteralPath $modsTxt -Value "`nDreamcorePersistentMP : 1"
 }
 
