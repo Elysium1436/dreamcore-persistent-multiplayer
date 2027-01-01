@@ -8,7 +8,8 @@ if ok and type(extras) == "table" then
         if type(id) == "string" and id:match("^[a-z0-9_][a-z0-9_-]*$") and #id <= 48
             and id ~= "dreamcore_default" and type(entry) == "table"
             and type(entry.mesh) == "string" and entry.mesh:match("^/Game/") then
-            slots[id] = { mesh = entry.mesh, label = type(entry.label) == "string" and entry.label or id }
+            slots[id] = { mesh = entry.mesh, label = type(entry.label) == "string" and entry.label or id,
+                animations = entry.animations, alignment = entry.alignment, scale = entry.scale }
         end
     end
 end
@@ -37,15 +38,51 @@ function M.resolve(id, fallback)
     if not slot then return fallback, "avatar slot not installed" end
     local loaded, asset = pcall(LoadAsset, slot.mesh)
     if not loaded or not valid(asset) then return fallback, "avatar mesh unavailable" end
-    local checked, compatible = pcall(function()
+    local checked, sameSkeleton, meshSkeleton = pcall(function()
         local expectedClass, actualClass = fallback:GetClass(), asset:GetClass()
         if not valid(expectedClass) or not valid(actualClass)
-            or expectedClass:GetAddress() ~= actualClass:GetAddress() then return false end
+            or expectedClass:GetAddress() ~= actualClass:GetAddress() then return false, nil end
         local expected, actual = fallback:GetSkeleton(), asset:GetSkeleton()
-        return valid(expected) and valid(actual) and expected:GetAddress() == actual:GetAddress()
+        if not valid(expected) or not valid(actual) then return false, nil end
+        return expected:GetAddress() == actual:GetAddress(), actual
     end)
-    if not checked or not compatible then return fallback, "avatar skeleton is incompatible" end
-    return asset
+    if not checked or not valid(meshSkeleton) then return fallback, "avatar skeleton is incompatible" end
+    local profile = {}
+    if slot.animations ~= nil then
+        if type(slot.animations) ~= "table" then return fallback, "animation profile is incomplete" end
+        profile.animations = {}
+        for _, state in ipairs({"idle", "walk", "run"}) do
+            local path = slot.animations[state]
+            if type(path) ~= "string" or not path:match("^/Game/") then return fallback, "animation profile is incomplete" end
+            local loadedClip, clip = pcall(LoadAsset, path)
+            local matches, compatible = pcall(function()
+                return loadedClip and valid(clip) and clip:GetFullName():match("^AnimSequence ")
+                    and valid(clip.Skeleton) and clip.Skeleton:GetAddress() == meshSkeleton:GetAddress()
+            end)
+            if not matches or not compatible then return fallback, "animation skeleton is incompatible" end
+            profile.animations[state] = clip
+        end
+    elseif not sameSkeleton then
+        return fallback, "avatar skeleton is incompatible"
+    end
+    if slot.scale ~= nil then
+        if type(slot.scale) ~= "number" or slot.scale ~= slot.scale or slot.scale < 0.1 or slot.scale > 3 then
+            return fallback, "avatar scale is invalid"
+        end
+        profile.scale = slot.scale
+    end
+    if slot.alignment ~= nil then
+        if type(slot.alignment) ~= "table" then return fallback, "avatar alignment is invalid" end
+        profile.alignment = {}
+        for _, key in ipairs({"x", "y", "z", "yaw"}) do
+            local value = slot.alignment[key]
+            if type(value) ~= "number" or value ~= value or math.abs(value) > 5000 then
+                return fallback, "avatar alignment is invalid"
+            end
+            profile.alignment[key] = value
+        end
+    end
+    return asset, nil, profile
 end
 
 function M.available(id, fallback)

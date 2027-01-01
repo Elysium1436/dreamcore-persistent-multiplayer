@@ -19,4 +19,11 @@ assert(anim.update('run'))
 assert(#calls == 3 and calls[3].path:find('MM_Run_Fwd',1,true))
 assert(anim.update('unknown'))
 assert(#calls == 4 and calls[4].path:find('MM_Idle',1,true))
+local custom = {idle={IsValid=function() return true end,path='custom-idle'},
+    walk={IsValid=function() return true end,path='custom-walk'},
+    run={IsValid=function() return true end,path='custom-run'}}
+local customAnim=factory.create(component,custom)
+assert(customAnim.update('walk') and calls[#calls].path=='custom-walk')
+assert(customAnim.update('run') and calls[#calls].path=='custom-run')
+assert(customAnim.update('idle') and calls[#calls].path=='custom-idle')
 print('avatar-animation tests passed')

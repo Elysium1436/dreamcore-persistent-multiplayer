@@ -26,14 +26,14 @@ end
 
 -- The caller owns the component. Do not use this with meshes whose skeleton
 -- is not compatible with Dreamcore's Manny skeleton.
-function M.create(component)
+function M.create(component, customClips)
     local current = nil
     local controller = {}
     function controller.update(state)
         if not valid(component) then return false, "invalid component" end
         if state ~= "walk" and state ~= "run" then state = "idle" end
         if state == current then return true end
-        local clip = resolve(state)
+        local clip = customClips and customClips[state] or resolve(state)
         if not clip then return false, "animation asset unavailable: " .. state end
         local ok, err = pcall(function()
             component:PlayAnimation(clip, true)

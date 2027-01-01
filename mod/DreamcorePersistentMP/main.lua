@@ -271,12 +271,18 @@ end
 
 local function applyAvatar(record, avatar)
     if not record.component or not record.component:IsValid() then return end
-    local asset, reason = avatarRegistry.resolve(avatar, record.defaultMesh)
+    local asset, reason, profile = avatarRegistry.resolve(avatar, record.defaultMesh)
     if asset and asset:IsValid() then
-        local ok, err = pcall(function() record.component:SetSkeletalMeshAsset(asset) end)
+        local ok, err = pcall(function()
+            record.component:SetSkeletalMeshAsset(asset)
+            local scale = profile and profile.scale or 1
+            record.actor:SetActorScale3D({X=scale,Y=scale,Z=scale})
+        end)
         if ok then
             -- Switching a skeletal mesh invalidates the animation player state.
-            record.animation = avatarAnimation.create(record.component)
+            record.alignment = profile and profile.alignment or record.defaultAlignment
+            record.animation = avatarAnimation.create(record.component, profile and profile.animations)
+            record.animationError, record.reportedAnim, record.footSamples = nil, nil, 0
             record.avatar = avatar
             debugEvent("avatar", record.name, avatar, reason or "loaded")
         else
@@ -327,7 +333,7 @@ local function ensurePuppet(id, player)
         alignment = {x=loc.X, y=loc.Y, z=loc.Z, yaw=rot.Yaw}
     end)
     print(string.format("[DreamcorePersistentMP] proxy alignment %.1f %.1f %.1f yaw %.1f\n", alignment.x, alignment.y, alignment.z, alignment.yaw))
-    local record = {actor = puppet, name = player.name, avatar = nil, alignment = alignment, component = skeletalComponent, defaultMesh = defaultMesh,
+    local record = {actor = puppet, name = player.name, avatar = nil, alignment = alignment, defaultAlignment = alignment, component = skeletalComponent, defaultMesh = defaultMesh,
         animation = skeletalComponent and avatarAnimation.create(skeletalComponent) or nil}
     applyAvatar(record, player.avatar)
     remotePlayers[id] = record
@@ -495,7 +501,7 @@ local function tickPuppets()
             if testControlEnabled and tracePuppetFrames > 0 then
                 debugEvent("pose", id, now or 0, position.x, position.y, position.z, tx, ty, tz)
             end
-            if testControlEnabled and testBoneTrace and record.testMeshOverride then
+            if testControlEnabled and testBoneTrace and record.component and record.component:IsValid() then
                 pcall(function()
                     local bone = record.component:GetSocketLocation(FName(testBoneTrace.name))
                     local body = actor:K2_GetActorLocation()

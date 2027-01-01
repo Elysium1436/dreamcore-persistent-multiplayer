@@ -57,7 +57,7 @@ For controlled development and integration testing, see [debugging.md](docs/debu
 - `mp_chat <message>`: global text chat
 - `mp_roster`: print the online roster
 
-Players are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The only included model is `dreamcore_default`. Experimental locally installed compatible models can be registered as described in [avatars.md](docs/avatars.md); a future Nophenia slot requires a separate local conversion.
+Players are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The only included model is `dreamcore_default`. Experimental locally installed models can use the mannequin skeleton or their own matching idle, walk and run clips, as described in [avatars.md](docs/avatars.md). A future Nophenia slot requires a separate local conversion.
 
 ## Status
 
