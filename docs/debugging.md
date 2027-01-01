@@ -1,0 +1,30 @@
+# Multiplayer testing tools
+
+The regular game launch does not enable these controls. For an isolated test,
+start a local server and launch each client with a separate profile and the
+`-TestControl` switch. The launcher prints an exact session directory for
+each client. These controls can move a player and initiate stage travel, so
+use them only on test sessions.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Dreamcore-Multiplayer.ps1 -Mode Client -Name Alice -Instance alice-test -TestControl
+python tools\debug_client.py '<session-directory>' status
+python tools\debug_client.py '<session-directory>' send travel dreampools --timeout 30
+python tools\debug_client.py '<session-directory>' send move 0 1 120
+```
+
+Available commands and their arguments are shown by
+`python tools\debug_client.py <session-directory> send --help`. `test_speed`
+temporarily changes that test client's movement speed and is useful for
+exercising the remote run animation; it does not test the game's sprint key.
+Restart the test client to restore its normal state.
+
+Each test client writes `debug-events.tsv` in its own session directory. It
+records command acknowledgement, remote animation changes, and a limited
+number of foot-height samples. `status` displays local state, recent same-stage
+presence, and recent debug events without printing chat messages. A command
+acknowledgement means the game read the command, not that asynchronous stage
+travel completed. If acknowledgement times out, the command may still be
+queued and run later; check the session before sending it again. Session
+directories and their network logs are local runtime data and should not be
+published.

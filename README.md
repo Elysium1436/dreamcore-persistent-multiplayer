@@ -44,6 +44,8 @@ Start a second client with another `-Name` and `-Instance`. Your `-Instance` ide
 
 Each launch creates a fresh session directory beneath the local profile. The resume token remains in the profile directory, so old commands and snapshots are not replayed on the next launch.
 
+For controlled development and integration testing, see [debugging.md](docs/debugging.md).
+
 ## In-game commands
 
 - `F5`: open or close global chat; type a message and press Enter to send.
@@ -58,5 +60,5 @@ Players are visible only when their `stage_id` matches. Changing stages preserve
 
 ## Status
 
-This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. In a separate controlled test, game-side movement input caused remote walk animations in both clients and stopping returned the proxies to idle. Manual keyboard movement, sprinting, additional models, and internet hosting still need end-to-end verification.
+This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. Controlled game-side movement input caused remote walk animations in both clients. A separate test raised one client's movement speed and confirmed the run state and moving run-animation bones on the other client; both tests returned to idle. Manual keyboard movement and the game's sprint control, additional models, and internet hosting still need end-to-end verification.
 

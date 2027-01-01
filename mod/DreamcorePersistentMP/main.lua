@@ -45,6 +45,22 @@ local function appendLine(...)
     return true
 end
 
+-- Separate per-session diagnostics avoid mixing output from multiple games.
+-- This file and the control channel exist only in explicitly enabled tests.
+local function debugEvent(...)
+    if not testControlEnabled then return end
+    local values = {}
+    for i = 1, select("#", ...) do values[i] = safe(select(i, ...)) end
+    pcall(function()
+        local file = io.open(bridgeDir .. "\\debug-events.tsv", "a")
+        if not file then return end
+        file:write(tostring(os.time()), "\t", table.concat(values, "\t"), "\n")
+        file:close()
+    end)
+end
+
+debugEvent("ready", instance)
+
 do
     local ok, factory = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/chat_ui.lua")
     if ok then
@@ -426,7 +442,7 @@ end
 local function tickPuppets()
     if not currentStage then return end
     local now = os.clock()
-    for _, record in pairs(remotePlayers) do
+    for id, record in pairs(remotePlayers) do
         local actor = record.actor
         local target = record.target
         if actor and actor:IsValid() and target then
@@ -452,13 +468,15 @@ local function tickPuppets()
                 if testControlEnabled and ok and record.reportedAnim ~= target.anim then
                     record.reportedAnim, record.footSamples = target.anim, 0
                     print("[DreamcorePersistentMP] network animation " .. record.name .. ": " .. target.anim .. "\n")
+                    debugEvent("animation", id, record.name, target.anim)
                 end
-                if testControlEnabled and target.anim == "walk" and (record.footSamples or 0) < 12 then
+                if testControlEnabled and (target.anim == "walk" or target.anim == "run") and (record.footSamples or 0) < 12 then
                     record.footSamples = (record.footSamples or 0) + 1
                     pcall(function()
                         local foot = record.component:GetSocketLocation(FName("foot_l"))
                         local body = actor:K2_GetActorLocation()
-                        print(string.format("[DreamcorePersistentMP] network foot %s relative-z %.2f\n", record.name, foot.Z - body.Z))
+                        print(string.format("[DreamcorePersistentMP] network foot %s %s relative-z %.2f\n", record.name, target.anim, foot.Z - body.Z))
+                        debugEvent("foot_z", id, record.name, target.anim, string.format("%.2f", foot.Z - body.Z))
                     end)
                 end
             end
@@ -600,6 +618,14 @@ local function pollTestControl()
             if x and y and frames and frames > 0 and frames <= 600 then
                 testMove = {x=x, y=y, frames=frames}
             end
+        elseif args[1] == "test_speed" then
+            -- Controlled movement testing only; regular gameplay uses the game's own speed.
+            local pawn, value = localPawn(), tonumber(args[2])
+            if pawn and value and value >= 0 and value <= 2000 then
+                local ok, err = pcall(function() pawn.CharacterMovement.MaxWalkSpeed = value end)
+                print("[DreamcorePersistentMP] test speed " .. tostring(value) .. ": " .. tostring(ok and "set" or err) .. "\n")
+                debugEvent("test_speed", value, ok and "set" or tostring(err))
+            end
         elseif args[1] == "inspect_movement" then
             local pawn = localPawn()
             if pawn then
@@ -615,6 +641,7 @@ local function pollTestControl()
             end
         end
         print("[DreamcorePersistentMP] test control completed: " .. tostring(args[1]) .. "\n")
+        debugEvent("command", args[1])
     end
 end
 
