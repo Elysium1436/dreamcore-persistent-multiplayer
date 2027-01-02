@@ -722,6 +722,7 @@ local function pollTestControl()
                 pcall(chat.setDraft, text)
                 pcall(chat.submit)
             end)
+        elseif args[1] == "chat_submit" and chat then ExecuteInGameThread(function() pcall(chat.submit) end)
         elseif args[1] == "chat_close" and chat then ExecuteInGameThread(function() pcall(chat.close) end)
         elseif args[1] == "stage_open" and stagePicker then
             ExecuteInGameThread(function()

@@ -48,3 +48,8 @@ For asset investigation, `test_mesh` temporarily replaces remote meshes in
 that test client, `test_clip` plays a clip only if its skeleton matches, and
 `test_alignment` adjusts the test placement. `test_mesh restore` restores the
 normal mesh and alignment. These commands do not register a playable avatar.
+
+To test the text already in the open chat field, use `send chat_submit`. This
+exercises the same submit function as the Enter binding, without changing the
+foreground window; it does not verify that a real Enter key press is detected.
+`send chat_send <text>` sets the draft and submits it directly.

@@ -13,7 +13,7 @@ from pathlib import Path
 
 COMMANDS = {
     "travel": 1, "teleport": 4, "move": 3, "test_speed": 1,
-    "chat_open": 0, "chat_close": 0, "chat_send": 1,
+    "chat_open": 0, "chat_close": 0, "chat_submit": 0, "chat_send": 1,
     "stage_open": 0, "stage_choose": 1, "inspect_movement": 0,
     "inspect_materials": 0, "test_material": 1, "inspect_skeleton": 0, "inspect_loaded_meshes": 0, "inspect_asset": 1, "inspect_class": 1,
     "test_mesh": 1, "test_clip": 1, "test_alignment": 4, "test_visual": 1, "test_scale": 1, "test_procedural": 1,
