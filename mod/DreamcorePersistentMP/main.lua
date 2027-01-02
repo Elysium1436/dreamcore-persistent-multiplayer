@@ -18,6 +18,7 @@ local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
 local avatarAnimation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_animation.lua")
 local avatarRegistry = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_registry.lua")
+local proceduralAvatar = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/procedural_avatar.lua")
 local interpolation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/interpolation.lua")
 local chat = nil
 local stagePicker = nil
@@ -31,6 +32,7 @@ local testControlPending = ""
 local testMove = nil
 local tracePuppetFrames = 0
 local testBoneTrace = nil
+local testProceduralTraceFrames = 0
 local rosterExpected, rosterSeen, rosterEntries = 0, 0, {}
 local lastPuppetTickTime = nil
 
@@ -274,12 +276,25 @@ local function applyAvatar(record, avatar)
     local asset, reason, profile = avatarRegistry.resolve(avatar, record.defaultMesh)
     if asset and asset:IsValid() then
         local ok, err = pcall(function()
+            if record.proceduralAvatar then proceduralAvatar.hide(record.proceduralAvatar) end
             record.component:SetSkeletalMeshAsset(asset)
             local scale = profile and profile.scale or 1
             record.actor:SetActorScale3D({X=scale,Y=scale,Z=scale})
         end)
         if ok then
             -- Switching a skeletal mesh invalidates the animation player state.
+            if profile and profile.procedural then
+                if record.proceduralAvatar then
+                    local shown, problem = pcall(proceduralAvatar.show, record.proceduralAvatar)
+                    if not shown then proceduralAvatar.hide(record.proceduralAvatar); reason = tostring(problem) end
+                elseif not record.proceduralFailed then
+                    local model, problem = proceduralAvatar.create(record.actor, record.component)
+                    record.proceduralAvatar = model
+                    if not model then record.proceduralFailed = true; reason = tostring(problem) end
+                else
+                    reason = "procedural avatar unavailable"
+                end
+            end
             record.alignment = profile and profile.alignment or record.defaultAlignment
             record.animation = avatarAnimation.create(record.component, profile and profile.animations)
             record.animationError, record.reportedAnim, record.footSamples = nil, nil, 0
@@ -508,6 +523,14 @@ local function tickPuppets()
                     debugEvent("test_bone", id, testBoneTrace.name, now or 0, bone.X-body.X, bone.Y-body.Y, bone.Z-body.Z)
                 end)
             end
+            local tracePart = record.proceduralAvatar and record.proceduralAvatar.components[14] or record.proceduralProbe
+            if testControlEnabled and testProceduralTraceFrames > 0 and tracePart and tracePart:IsValid() then
+                pcall(function()
+                    local location = tracePart:K2_GetComponentLocation()
+                    local body = actor:K2_GetActorLocation()
+                    debugEvent("procedural_position", id, now or 0, location.X-body.X, location.Y-body.Y, location.Z-body.Z)
+                end)
+            end
             if record.animation and not record.testMeshOverride then
                 local ok, err = record.animation.update(target.anim)
                 if not ok and not record.animationError then
@@ -532,6 +555,7 @@ local function tickPuppets()
         end
     end
     if tracePuppetFrames > 0 then tracePuppetFrames = tracePuppetFrames - 1 end
+    if testProceduralTraceFrames > 0 then testProceduralTraceFrames = testProceduralTraceFrames - 1 end
     if testBoneTrace then
         testBoneTrace.frames = testBoneTrace.frames - 1
         if testBoneTrace.frames <= 0 then testBoneTrace = nil end
@@ -821,6 +845,101 @@ local function pollTestControl()
                 if propRead and prop and prop:IsValid() then debugEvent("asset_skeleton_property", args[2], prop:GetFullName()) end
             end)
             if not ok then debugEvent("asset_error", args[2], err) end
+        elseif args[1] == "inspect_class" and args[2] and args[2]:match("^/Script/") then
+            local ok, value = pcall(StaticFindObject, args[2])
+            if ok and value and value:IsValid() then debugEvent("class", args[2], value:GetFullName())
+            else debugEvent("class_unavailable", args[2]) end
+        elseif args[1] == "test_procedural" then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    if args[2] == "clear" then
+                        if record.proceduralProbe and record.proceduralProbe:IsValid() then
+                            pcall(function() record.proceduralProbe:SetVisibility(false, true) end)
+                            pcall(function() record.proceduralProbe:K2_DestroyComponent(record.actor) end)
+                            record.proceduralProbe = nil
+                        end
+                        debugEvent("procedural_cleared", id)
+                    elseif args[2] == "create" and not record.proceduralProbe then
+                        local class = StaticFindObject("/Script/ProceduralMeshComponent.ProceduralMeshComponent")
+                        local transform = {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}}
+                        local component = record.actor:AddComponentByClass(class, false, transform, false)
+                        assert(component and component:IsValid(), "component creation failed")
+                        record.proceduralProbe = component
+                        local vertices = {{X=-50,Y=0,Z=25},{X=50,Y=0,Z=25},{X=0,Y=0,Z=150}}
+                        local triangles = {0,1,2,2,1,0}
+                        local built, problem = pcall(function()
+                            component:CreateMeshSection_LinearColor(0, vertices, triangles, {}, {}, {}, {}, false, false)
+                        end)
+                        if not built then
+                            built, problem = pcall(function()
+                                component:CreateMeshSection_LinearColor(0, vertices, triangles, {}, {}, {}, {}, {}, {}, {}, false, false)
+                            end)
+                        end
+                        if not built then debugEvent("procedural_mesh_error", id, problem); return end
+                        pcall(function() component:SetVisibility(true, true) end)
+                        pcall(function() component:SetHiddenInGame(false, true) end)
+                        debugEvent("procedural_mesh_created", id, component:GetFullName())
+                    end
+                end)
+                if not ok then debugEvent("procedural_error", id, err) end
+            end
+        elseif args[1] == "test_procedural_attach" and args[2] then
+            for id, record in pairs(remotePlayers) do
+                local ok, result = pcall(function()
+                    return record.proceduralProbe:K2_AttachToComponent(record.component, FName(args[2]), 2, 2, 0, false)
+                end)
+                debugEvent(ok and "procedural_attached" or "procedural_attach_error", id, args[2], result)
+            end
+        elseif args[1] == "test_hidden_skeleton" then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local component = record.component
+                    if args[2] == "on" then
+                        record.testTickOption = component.VisibilityBasedAnimTickOption
+                        component.VisibilityBasedAnimTickOption = 0
+                        component:SetVisibility(false, false)
+                        component:SetHiddenInGame(true, false)
+                    else
+                        component:SetVisibility(true, false)
+                        component:SetHiddenInGame(false, false)
+                        if record.testTickOption ~= nil then component.VisibilityBasedAnimTickOption = record.testTickOption end
+                        record.testTickOption = nil
+                    end
+                    debugEvent("test_hidden_skeleton", id, args[2])
+                end)
+                if not ok then debugEvent("test_hidden_skeleton_error", id, err) end
+            end
+        elseif args[1] == "test_humanoid" then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local factory = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/procedural_avatar.lua")
+                    if args[2] == "create" and not record.humanoidProbe then
+                        local model, problem = factory.create(record.actor, record.component)
+                        if not model then debugEvent("humanoid_error", id, problem); return end
+                        record.humanoidProbe = model
+                        debugEvent("humanoid_created", id, #model.components)
+                    elseif args[2] == "clear" and record.humanoidProbe then
+                        factory.destroy(record.humanoidProbe, record.actor)
+                        record.humanoidProbe = nil
+                        debugEvent("humanoid_cleared", id)
+                    end
+                end)
+                if not ok then debugEvent("humanoid_error", id, err) end
+            end
+        elseif args[1] == "inspect_procedural_count" then
+            for id, record in pairs(remotePlayers) do
+                local count = 0
+                for _, component in ipairs(FindAllOf("ProceduralMeshComponent") or {}) do
+                    if component and component:IsValid() then
+                        local outer = component:GetOuter()
+                        if outer and outer:IsValid() and outer:GetAddress() == record.actor:GetAddress() then count = count + 1 end
+                    end
+                end
+                debugEvent("procedural_count", id, count)
+            end
+        elseif args[1] == "trace_procedural" then
+            local frames = tonumber(args[2])
+            if frames and frames >= 1 and frames <= 120 then testProceduralTraceFrames = math.floor(frames) end
         elseif args[1] == "test_mesh" then
             local path = args[2] or ""
             for id, record in pairs(remotePlayers) do
@@ -888,6 +1007,32 @@ local function pollTestControl()
                     debugEvent("bone_count", id, count)
                 end)
                 if not ok then debugEvent("bone_error", id, err) end
+            end
+        elseif args[1] == "inspect_bone_bounds" then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local component = record.component
+                    local body = record.actor:K2_GetActorLocation()
+                    local count = math.min(component:GetNumBones(), 256)
+                    local lo, hi = math.huge, -math.huge
+                    for index = 0, count - 1 do
+                        local location = component:GetSocketLocation(component:GetBoneName(index))
+                        local z = location.Z - body.Z
+                        lo, hi = math.min(lo, z), math.max(hi, z)
+                    end
+                    debugEvent("bone_bounds", id, count, body.Z, lo, hi)
+                end)
+                if not ok then debugEvent("bone_bounds_error", id, err) end
+            end
+        elseif args[1] == "inspect_bone_pair" and args[2] and args[3] then
+            for id, record in pairs(remotePlayers) do
+                local ok, err = pcall(function()
+                    local a = record.component:GetSocketTransform(FName(args[2]), 2)
+                    local b = record.component:GetSocketTransform(FName(args[3]), 2)
+                    local t, q, u = a.Translation, a.Rotation, b.Translation
+                    debugEvent("bone_pair", id, args[2], args[3], t.X,t.Y,t.Z,q.X,q.Y,q.Z,q.W,u.X,u.Y,u.Z)
+                end)
+                if not ok then debugEvent("bone_pair_error", id, err) end
             end
         elseif args[1] == "trace_bone" then
             local frames = tonumber(args[3])

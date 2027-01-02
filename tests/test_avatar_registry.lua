@@ -46,8 +46,14 @@ LoadAsset = function(path)
     if path == "/Game/Local/Wrong" then return wrongClip end
     if path == "/Game/Local/Fake" then return fakeClip end
 end
+StaticFindObject = function() return {IsValid=function() return true end} end
 local registry = sourceDofile("mod/DreamcorePersistentMP/avatar_registry.lua")
 assert(registry.resolve("dreamcore_default", default) == default)
+local proceduralAsset, proceduralError, proceduralProfile = registry.resolve("stylized_explorer", default)
+assert(proceduralAsset == default and not proceduralError and proceduralProfile.procedural)
+StaticFindObject = function() return nil end
+local _, missingReason = registry.resolve("stylized_explorer", default)
+assert(missingReason == "procedural meshes unavailable")
 assert(registry.resolve("test_compatible", default) == compatible)
 local asset, reason = registry.resolve("test_incompatible", default)
 assert(asset == default and reason == "avatar skeleton is incompatible")

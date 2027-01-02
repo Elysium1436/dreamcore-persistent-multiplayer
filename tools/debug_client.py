@@ -15,9 +15,10 @@ COMMANDS = {
     "travel": 1, "teleport": 4, "move": 3, "test_speed": 1,
     "chat_open": 0, "chat_close": 0, "chat_send": 1,
     "stage_open": 0, "stage_choose": 1, "inspect_movement": 0,
-    "inspect_materials": 0, "test_material": 1, "inspect_skeleton": 0, "inspect_loaded_meshes": 0, "inspect_asset": 1,
-    "test_mesh": 1, "test_clip": 1, "test_alignment": 4, "test_visual": 1, "test_scale": 1,
-    "inspect_bones": 0, "trace_bone": 2, "sample_movement": 0,
+    "inspect_materials": 0, "test_material": 1, "inspect_skeleton": 0, "inspect_loaded_meshes": 0, "inspect_asset": 1, "inspect_class": 1,
+    "test_mesh": 1, "test_clip": 1, "test_alignment": 4, "test_visual": 1, "test_scale": 1, "test_procedural": 1,
+    "test_procedural_attach": 1, "trace_procedural": 1, "test_hidden_skeleton": 1, "test_humanoid": 1, "inspect_procedural_count": 0,
+    "inspect_bones": 0, "inspect_bone_bounds": 0, "inspect_bone_pair": 2, "trace_bone": 2, "sample_movement": 0,
     "avatar_select": 1, "avatar_open": 0, "avatar_choose": 1, "trace_puppets": 1,
 }
 

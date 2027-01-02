@@ -1,9 +1,10 @@
 # Avatar slots
 
 Press F3 in a stage to open the avatar picker, then press a displayed number.
-The server remembers the selected ID through travel and reconnects. Currently
-the only included choice is the Dreamcore mannequin. The picker does not yet
-provide a second character or a Nophenia model.
+The server remembers the selected ID through travel and reconnects. The included choices are the Dreamcore mannequin and **Stylized Explorer**,
+an experimental, faceless body generated at runtime. It uses the locally
+installed Dreamcore rig, animations, and materials. It is an early prototype,
+not a finished character model. A Nophenia model is not included.
 
 For experiments with a separately installed model, each player can create
 `ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_slots.lua` inside the game's
