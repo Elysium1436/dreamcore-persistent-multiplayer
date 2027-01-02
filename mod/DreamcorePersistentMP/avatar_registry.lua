@@ -1,12 +1,16 @@
 -- Locally installed, cooked meshes only. Network avatar IDs never become
 -- asset paths: each receiving player opts in through their local slot file.
 local M = {}
-local slots = { dreamcore_default = { label = "Dreamcore mannequin" } }
+local slots = { dreamcore_default = { label = "Dreamcore player" } }
+local localOk, localAvatar = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/local_avatar.lua")
+if localOk and localAvatar.available() then
+    slots.nophenia_nia = { label = "Nophenia character (local import)", localRenderer = true }
+end
 local ok, extras = pcall(dofile, "ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_slots.lua")
 if ok and type(extras) == "table" then
     for id, entry in pairs(extras) do
         if type(id) == "string" and id:match("^[a-z0-9_][a-z0-9_-]*$") and #id <= 48
-            and id ~= "dreamcore_default" and type(entry) == "table"
+            and id ~= "dreamcore_default" and id ~= "nophenia_nia" and type(entry) == "table"
             and type(entry.mesh) == "string" and entry.mesh:match("^/Game/") then
             slots[id] = { mesh = entry.mesh, label = type(entry.label) == "string" and entry.label or id,
                 animations = entry.animations, alignment = entry.alignment, scale = entry.scale }
@@ -36,6 +40,11 @@ function M.resolve(id, fallback)
     if id == "dreamcore_default" then return fallback end
     local slot = slots[id]
     if not slot then return fallback, "avatar slot not installed" end
+    if slot.localRenderer then
+        local available, reason = localAvatar.available()
+        if not available then return fallback, reason end
+        return fallback, nil, {localRenderer=true}
+    end
     local loaded, asset = pcall(LoadAsset, slot.mesh)
     if not loaded or not valid(asset) then return fallback, "avatar mesh unavailable" end
     local checked, sameSkeleton, meshSkeleton = pcall(function()

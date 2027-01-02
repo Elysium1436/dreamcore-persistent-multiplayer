@@ -73,4 +73,21 @@ asset, reason = registry.resolve("test_bad_scale", default)
 assert(asset == default and reason == "avatar scale is invalid")
 asset, reason = registry.resolve("test_bad_alignment", default)
 assert(asset == default and reason == "avatar alignment is invalid")
+local existingDofile = dofile
+local localInstalled = true
+dofile = function(path)
+    if path:match('local_avatar.lua$') then
+        return {available=function() return localInstalled, 'local import missing' end}
+    end
+    return existingDofile(path)
+end
+local withLocal = sourceDofile('mod/DreamcorePersistentMP/avatar_registry.lua')
+local localAsset, localReason, localProfile = withLocal.resolve('nophenia_nia', default)
+assert(localAsset == default and localReason == nil and localProfile.localRenderer)
+localInstalled = false
+localAsset, localReason = withLocal.resolve('nophenia_nia', default)
+assert(localAsset == default and localReason == 'local import missing')
+local withoutLocal = sourceDofile('mod/DreamcorePersistentMP/avatar_registry.lua')
+localAsset, localReason = withoutLocal.resolve('nophenia_nia', default)
+assert(localAsset == default and localReason == 'avatar slot not installed')
 print("avatar registry tests passed")

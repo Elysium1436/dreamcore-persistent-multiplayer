@@ -18,6 +18,7 @@ local visualTestMode = os.getenv("DREAMCORE_VISUAL_TEST") == "1"
 local stageMap = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/stage_map.lua")
 local avatarAnimation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_animation.lua")
 local avatarRegistry = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_registry.lua")
+local localAvatar = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/local_avatar.lua")
 local interpolation = dofile("ue4ss/Mods/DreamcorePersistentMP/Scripts/interpolation.lua")
 local chat = nil
 local stagePicker = nil
@@ -274,12 +275,25 @@ local function applyAvatar(record, avatar)
     local asset, reason, profile = avatarRegistry.resolve(avatar, record.defaultMesh)
     if asset and asset:IsValid() then
         local ok, err = pcall(function()
+            if record.localAvatar then localAvatar.hide(record.localAvatar) end
             record.component:SetSkeletalMeshAsset(asset)
             local scale = profile and profile.scale or 1
             record.actor:SetActorScale3D({X=scale,Y=scale,Z=scale})
         end)
         if ok then
             -- Switching a skeletal mesh invalidates the animation player state.
+            if profile and profile.localRenderer then
+                if record.localAvatar then
+                    local shown, problem = pcall(localAvatar.show, record.localAvatar)
+                    if not shown then localAvatar.hide(record.localAvatar); reason = tostring(problem) end
+                elseif not record.localAvatarFailed then
+                    local model, problem = localAvatar.create(record.actor, record.component, UEHelpers)
+                    record.localAvatar = model
+                    if not model then record.localAvatarFailed = true; reason = tostring(problem) end
+                else
+                    reason = "local avatar unavailable"
+                end
+            end
             record.alignment = profile and profile.alignment or record.defaultAlignment
             record.animation = avatarAnimation.create(record.component, profile and profile.animations)
             record.animationError, record.reportedAnim, record.footSamples = nil, nil, 0
@@ -527,7 +541,8 @@ local function tickPuppets()
                     local camera = UEHelpers.GetPlayerController().PlayerCameraManager
                     local eye = camera:GetCameraLocation()
                     local yaw = math.deg(math.atan(eye.Y-position.y, eye.X-position.x))
-                    record.nameplate:K2_SetWorldLocation({X=position.x,Y=position.y,Z=position.z+180},false,{},false)
+                    local height = record.localAvatar and record.localAvatar.active and 155 or 180
+                    record.nameplate:K2_SetWorldLocation({X=position.x,Y=position.y,Z=position.z+height},false,{},false)
                     record.nameplate:K2_SetWorldRotation({Pitch=0,Yaw=yaw,Roll=0},false,{},false)
                 end)
             end
@@ -541,7 +556,22 @@ local function tickPuppets()
                     debugEvent("test_bone", id, testBoneTrace.name, now or 0, bone.X-body.X, bone.Y-body.Y, bone.Z-body.Z)
                 end)
             end
-            if record.animation and not record.testMeshOverride then
+            if record.localAvatar and record.localAvatar.active then
+                local ok, frame = pcall(localAvatar.update, record.localAvatar, target.anim, now)
+                if not ok and not record.localAvatarError then
+                    record.localAvatarError = true
+                    debugEvent("local_avatar_error", id, frame)
+                elseif ok and frame and testControlEnabled then
+                    if record.localTraceState ~= target.anim then
+                        record.localTraceState, record.localTraceCount = target.anim, 0
+                    end
+                    if (record.localTraceCount or 0) < 8 then
+                        record.localTraceCount = (record.localTraceCount or 0) + 1
+                        debugEvent("local_avatar_frame", id, target.anim, frame)
+                    end
+                end
+            end
+            if record.animation and not record.testMeshOverride and not (record.localAvatar and record.localAvatar.active) then
                 local ok, err = record.animation.update(target.anim)
                 if not ok and not record.animationError then
                     record.animationError = true

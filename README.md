@@ -20,6 +20,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -GameDir 'D:\SteamLibrary
 
 The installer downloads the pinned UE4SS release from its official repository, verifies its SHA-256 hash, installs the Lua mod, and creates the reversible `DreamcoreClient.exe` hardlink used for client launches. It does not commit or download game assets into this repository.
 
+To use the optional Nophenia character, open the multiplayer launcher and choose **Import Nophenia avatar**. The importer reads your own installed copy, downloads the pinned GDRE Tools release and prepares local animation data. Restart Dreamcore after it finishes. Each player who wants to see that character needs their own local import; otherwise they see the Dreamcore default. See [avatars.md](docs/avatars.md).
+
 ## Connect
 
 On Windows, double-click `Start Multiplayer.cmd`. Enter your name, profile and server address, then choose **Join server**. **Test connection** checks whether the Dreamcore server responds before launching the game. To host on this computer, choose **Host server on this PC** first, then join using `127.0.0.1`. Use **Copy invite code** to combine an address your friends can reach with the TCP port; they can paste that code into **Server address**. A suggested local address is for the same local network only. Internet friends need a reachable public address and port, and the host may need to configure their network and firewall. The code does not open ports or use Steam invites.
@@ -57,9 +59,9 @@ For controlled development and integration testing, see [debugging.md](docs/debu
 - `mp_chat <message>`: global text chat
 - `mp_roster`: print the online roster
 
-Remote players have a name tag and are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The initial built-in choice uses Dreamcore’s existing player model. Experimental locally installed models can use the mannequin skeleton or their own matching idle, walk and run clips, as described in [avatars.md](docs/avatars.md). A future Nophenia slot requires a separate local conversion.
+Remote players have a name tag and are visible only when their `stage_id` matches. Changing stages preserves the same player ID, name, and avatar ID. The initial built-in choice uses Dreamcore’s existing player model. An optional local Nophenia import and experimental locally installed skeletal models are described in [avatars.md](docs/avatars.md).
 
 ## Status
 
-This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. Automated W and left-Shift keyboard events made two clients run together; both received the other's run state, animated the remote skeleton and returned to idle. Publicly sourced models and an optional local Nophenia import are being investigated. Manual play, polished character models, and internet hosting still need end-to-end verification.
+This is an experimental prototype. Two local clients exchanged messages in the in-game panel while in different stages, and the stage picker moved one client without disconnecting. All five listed gameplay worlds were observed loading, though their full playability is not yet verified. Automated W and left-Shift keyboard events made two clients run together; both received the other's run state, animated the remote skeleton and returned to idle. A locally imported Nophenia character was selected, animated with idle/walk/run states, switched with the default model, and recreated after travel. An observer without the import saw the default model. Manual play, larger player counts, additional models, and internet hosting still need end-to-end verification.
 

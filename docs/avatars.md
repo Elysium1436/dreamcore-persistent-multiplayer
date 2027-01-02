@@ -2,8 +2,30 @@
 
 Press F3 in a stage to open the avatar picker, then press a displayed number.
 The server remembers the selected ID through travel and reconnects. The initial
-built-in choice is the existing Dreamcore player model. Public models and an
-optional import from a local Nophenia installation are under investigation.
+built-in choice is the existing Dreamcore player model.
+
+## Optional Nophenia character
+
+1. Install Nophenia on the same PC, then open **Start Multiplayer.cmd**.
+2. Choose **Import Nophenia avatar**. If Nophenia is in another Steam library,
+   select its `nophenia.exe`. The importer downloads the pinned GDRE Tools
+   release and, if needed, installs NumPy into a separate multiplayer cache.
+3. Wait for the launcher to report success, restart Dreamcore and press F3.
+   Select **Nophenia character (local import)**.
+
+The importer uses your local game to prepare a textured character and its own
+idle, walk and run clips. Game assets and generated data stay on your PC and
+are not included in this repository. Each observer needs their own import;
+without it, they see the Dreamcore default. This experimental renderer updates
+the imported geometry at runtime. It has been tested with two local clients,
+not a large crowd or a second physical PC; its visual quality and performance
+may vary. Import errors are written to `%LOCALAPPDATA%\DreamcoreMP\nophenia-import.log`.
+
+For command-line use, run `python tools\import_nophenia.py` from the repository.
+Use `--game <path-to-nophenia.exe>` for a non-default installation. Close and
+restart Dreamcore after importing so all clients load a consistent set of files.
+
+## Other locally installed skeletal meshes
 
 For experiments with a separately installed model, each player can create
 `ue4ss/Mods/DreamcorePersistentMP/Scripts/avatar_slots.lua` inside the game's
@@ -32,9 +54,8 @@ The server exchanges slot IDs, not files or asset paths. Every observer needs
 the corresponding slot and model installed locally; otherwise the other
 player appears as the default mannequin. An incompatible or missing mesh also
 falls back to the mannequin. Never place copyrighted game assets in this
-repository or distribute them without permission. Nophenia's model would
-need a separate, locally installed conversion and compatible rig; that
-pipeline is not implemented.
+repository or distribute them without permission. The Nophenia import above is
+local and does not transfer model files through the multiplayer server.
 
 For a different skeleton, supply three installed `AnimSequence` assets using
 that mesh's exact skeleton. All three are required. Optional scale and

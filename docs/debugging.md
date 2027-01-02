@@ -49,6 +49,11 @@ that test client, `test_clip` plays a clip only if its skeleton matches, and
 `test_alignment` adjusts the test placement. `test_mesh restore` restores the
 normal mesh and alignment. These commands do not register a playable avatar.
 
+For a test-enabled client only, `DREAMCORE_TEST_AVATAR_DIR` overrides the local
+Nophenia asset directory. Point it at a nonexistent test path before launching
+to verify that an observer without the import sees the default avatar. Normal
+launches ignore this variable.
+
 To test the text already in the open chat field, use `send chat_submit`. This
 exercises the same submit function as the Enter binding, without changing the
 foreground window; it does not verify that a real Enter key press is detected.

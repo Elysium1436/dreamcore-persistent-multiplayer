@@ -120,8 +120,8 @@ class Launcher:
     def __init__(self, root: tk.Tk):
         self.root = root
         root.title("Dreamcore Multiplayer")
-        root.geometry("660x545")
-        root.minsize(610, 510)
+        root.geometry("660x600")
+        root.minsize(610, 560)
         root.configure(bg="#17282d")
         settings = {}
         try:
@@ -131,6 +131,7 @@ class Launcher:
         defaults = {"name": "Explorer", "instance": "default", "host": "127.0.0.1", "port": "8787", "game": DEFAULT_GAME}
         self.fields = {key: tk.StringVar(value=str(settings.get(key, value))) for key, value in defaults.items()}
         self.status = tk.StringVar(value="Enter the host's address or start a server on this PC.")
+        self.import_process = None
         top = tk.Frame(root, bg="#17282d", padx=26, pady=20)
         top.pack(fill="both", expand=True)
         tk.Label(top, text="DREAMCORE  /  MULTIPLAYER", fg="#e3f2f0", bg="#17282d", font=("Segoe UI", 17, "bold")).pack(anchor="w")
@@ -150,6 +151,11 @@ class Launcher:
         ttk.Button(buttons, text="Host server on this PC", command=self.host).pack(side="left", padx=(10, 0))
         ttk.Button(buttons, text="Copy invite code", command=self.copy_invite).pack(side="left", padx=(10, 0))
         ttk.Button(buttons, text="Test connection", command=self.test_connection).pack(side="left", padx=(10, 0))
+        avatar_tools = tk.Frame(top, bg="#17282d")
+        avatar_tools.pack(fill="x", pady=(12, 0))
+        ttk.Button(avatar_tools, text="Import Nophenia avatar...", command=self.import_nophenia).pack(side="left")
+        tk.Label(avatar_tools, text="Uses your own installed copy", fg="#a9c8c7", bg="#17282d",
+                 font=("Segoe UI", 9)).pack(side="left", padx=(10, 0))
         tk.Label(top, textvariable=self.status, fg="#cce1df", bg="#17282d", font=("Segoe UI", 9), wraplength=530, justify="left").pack(anchor="w", pady=(16, 0))
         tk.Label(top, text="In game: F5 chat  ·  F4 stages  ·  F3 avatars", fg="#a9c8c7", bg="#17282d", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 0))
 
@@ -227,6 +233,43 @@ class Launcher:
             self.status.set("Invite code copied. Friends can paste it into Server address.")
         except (ValueError, tk.TclError) as exc:
             messagebox.showerror("Cannot copy invite", str(exc), parent=self.root)
+
+    def import_nophenia(self):
+        if self.import_process is not None and self.import_process.poll() is None:
+            self.status.set("The Nophenia avatar import is already running.")
+            return
+        game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\nophenia\nophenia.exe")
+        if not game.is_file():
+            selected = filedialog.askopenfilename(title="Select your installed nophenia.exe",
+                                                  filetypes=[("Nophenia executable", "nophenia.exe")],
+                                                  parent=self.root)
+            if not selected:
+                return
+            game = Path(selected)
+        try:
+            log_path = PROFILE.parent / "nophenia-import.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            args = [console_python(), str(ROOT / "tools/import_nophenia.py"), "--game", str(game)]
+            environment = os.environ.copy()
+            environment["PYTHONIOENCODING"] = "utf-8"
+            with log_path.open("w", encoding="utf-8") as log:
+                process = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                           env=environment,
+                                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            self.import_process = process
+            self.status.set("Importing the Nophenia avatar from your installed game...")
+            self.root.after(1000, lambda: self.import_status(process, log_path))
+        except OSError as exc:
+            messagebox.showerror("Cannot import avatar", str(exc), parent=self.root)
+
+    def import_status(self, process, log_path):
+        result = process.poll()
+        if result is None:
+            self.root.after(1000, lambda: self.import_status(process, log_path))
+        elif result == 0:
+            self.status.set("Nophenia avatar imported. Restart Dreamcore, then press F3 to select it.")
+        else:
+            self.status.set(f"Avatar import failed. Details: {log_path}")
 
     def host(self):
         values = self.values()
