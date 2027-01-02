@@ -306,6 +306,26 @@ local function applyAvatar(record, avatar)
     end
 end
 
+-- A world-space name follows each remote puppet and turns toward the viewer.
+local function createNameplate(record, name)
+    local ok, result = pcall(function()
+        local class = StaticFindObject("/Script/Engine.TextRenderComponent")
+        assert(class and class:IsValid(), "text rendering unavailable")
+        local identity = {Rotation={X=0,Y=0,Z=0,W=1},Translation={X=0,Y=0,Z=0},Scale3D={X=1,Y=1,Z=1}}
+        local component = record.actor:AddComponentByClass(class, false, identity, false)
+        assert(component and component:IsValid(), "nameplate creation failed")
+        record.nameplate = component
+        component:SetText(FText(name))
+        component:SetHorizontalAlignment(1)
+        component:SetWorldSize(16)
+        component:SetTextRenderColor({R=220,G=246,B=247,A=255})
+        component:SetVisibility(true, true)
+        component:SetHiddenInGame(false, true)
+        return component
+    end)
+    if not ok then debugEvent("nameplate_error", name, result) end
+end
+
 local function ensurePuppet(id, player)
     local existing = remotePlayers[id]
     if existing and existing.actor and existing.actor:IsValid() then
@@ -351,6 +371,7 @@ local function ensurePuppet(id, player)
     local record = {actor = puppet, name = player.name, avatar = nil, alignment = alignment, defaultAlignment = alignment, component = skeletalComponent, defaultMesh = defaultMesh,
         animation = skeletalComponent and avatarAnimation.create(skeletalComponent) or nil}
     applyAvatar(record, player.avatar)
+    createNameplate(record, player.name)
     remotePlayers[id] = record
     status("Remote player joined this stage: " .. player.name)
     return record
@@ -430,6 +451,9 @@ local function handlePlayer(parts)
             record.target.z = pawnLocation and pawnLocation.Z or (location.Z - 40)
             record.target.yaw = (rotation.Yaw or 0) + 180
         end
+    end
+    if record.name ~= player.name and record.nameplate and record.nameplate:IsValid() then
+        pcall(function() record.nameplate:SetText(FText(player.name)) end)
     end
     record.name = player.name
     finishSnapshot()
@@ -513,6 +537,15 @@ local function tickPuppets()
             local tz = target.z + alignment.z
             local position = interpolation.position({x=current.X,y=current.Y,z=current.Z}, {x=tx,y=ty,z=tz}, alpha)
             setPuppetTransform(actor, position.x, position.y, position.z, record.smoothYaw + alignment.yaw)
+            if record.nameplate and record.nameplate:IsValid() then
+                pcall(function()
+                    local camera = UEHelpers.GetPlayerController().PlayerCameraManager
+                    local eye = camera:GetCameraLocation()
+                    local yaw = math.deg(math.atan(eye.Y-position.y, eye.X-position.x))
+                    record.nameplate:K2_SetWorldLocation({X=position.x,Y=position.y,Z=position.z+180},false,{},false)
+                    record.nameplate:K2_SetWorldRotation({Pitch=0,Yaw=yaw,Roll=0},false,{},false)
+                end)
+            end
             if testControlEnabled and tracePuppetFrames > 0 then
                 debugEvent("pose", id, now or 0, position.x, position.y, position.z, tx, ty, tz)
             end
