@@ -8,6 +8,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -72,6 +73,27 @@ def local_address() -> str:
         return ""
 
 
+def probe_server(host: str, port: int, timeout: float = 3.0) -> str:
+    """Check the server protocol without creating a player or sending credentials."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as connection:
+            connection.settimeout(timeout)
+            connection.sendall(b'{"type":"probe"}\n')
+            with connection.makefile("rb") as stream:
+                reply = stream.readline(4097)
+        if len(reply) > 4096:
+            return "wrong_service"
+        try:
+            response = json.loads(reply.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            return "wrong_service"
+        if isinstance(response, dict) and response.get("type") == "error" and response.get("code") == "hello_required":
+            return "reachable"
+        return "wrong_service"
+    except OSError:
+        return "unreachable"
+
+
 def validate(name: str, instance: str, host: str, port: str, game: str) -> int:
     if not name.strip():
         raise ValueError("Enter a player name.")
@@ -127,6 +149,7 @@ class Launcher:
         ttk.Button(buttons, text="Join server", command=self.join).pack(side="left")
         ttk.Button(buttons, text="Host server on this PC", command=self.host).pack(side="left", padx=(10, 0))
         ttk.Button(buttons, text="Copy invite code", command=self.copy_invite).pack(side="left", padx=(10, 0))
+        ttk.Button(buttons, text="Test connection", command=self.test_connection).pack(side="left", padx=(10, 0))
         tk.Label(top, textvariable=self.status, fg="#cce1df", bg="#17282d", font=("Segoe UI", 9), wraplength=530, justify="left").pack(anchor="w", pady=(16, 0))
         tk.Label(top, text="In game: F5 chat  ·  F4 stages  ·  F3 avatars", fg="#a9c8c7", bg="#17282d", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(12, 0))
 
@@ -159,6 +182,29 @@ class Launcher:
             self.status.set("Launching Dreamcore. Open chat with F5 to see connection status.")
         except (ValueError, OSError) as exc:
             messagebox.showerror("Cannot launch", str(exc), parent=self.root)
+
+    def test_connection(self):
+        values = self.values()
+        try:
+            host, port = parse_endpoint(values["host"], values["port"])
+        except ValueError as exc:
+            messagebox.showerror("Cannot test connection", str(exc), parent=self.root)
+            return
+        self.status.set(f"Testing {host}:{port}…")
+
+        def work():
+            result = probe_server(host, port)
+            messages = {
+                "reachable": "Dreamcore server responded. You can join with this address.",
+                "wrong_service": "Something answered, but it did not identify as the Dreamcore server.",
+                "unreachable": "Could not reach the server. Check its address, port, and firewall.",
+            }
+            try:
+                self.root.after(0, lambda: self.status.set(messages[result]))
+            except (RuntimeError, tk.TclError):
+                pass  # Launcher closed while the network request was running.
+
+        threading.Thread(target=work, daemon=True).start()
 
     def copy_invite(self):
         values = self.values()
